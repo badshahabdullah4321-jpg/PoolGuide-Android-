@@ -12,6 +12,7 @@ class TableCalibration {
     data class Point(val x: Float, val y: Float)
 
     private var h = DoubleArray(9)
+    private var sourceCorners: List<Point> = emptyList()
 
     fun calibrate(corners: List<Point>): Boolean {
         if (corners.size != 4 || corners.any { !it.x.isFinite() || !it.y.isFinite() }) return false
@@ -46,10 +47,40 @@ class TableCalibration {
                 for (j in col..8) a[row][j] -= factor * a[col][j]
             }
         }
+        sourceCorners = corners.toList()
         h = DoubleArray(9)
         for (i in 0 until 8) h[i] = a[i][8]
         h[8] = 1.0
         return true
+    }
+
+    /** Inverse projective mapping from canonical table coordinates back to screen coordinates. */
+    fun unmap(tablePoint: Point): Point? {
+        if (sourceCorners.size != 4 || !tablePoint.x.isFinite() || !tablePoint.y.isFinite()) return null
+        val u = tablePoint.x.coerceIn(0f, 1f)
+        val v = tablePoint.y.coerceIn(0f, 1f)
+        val tl = sourceCorners[0]; val tr = sourceCorners[1]
+        val br = sourceCorners[2]; val bl = sourceCorners[3]
+        var x = (tl.x * (1f-u) + tr.x*u) * (1f-v) + (bl.x*(1f-u)+br.x*u)*v
+        var y = (tl.y * (1f-u) + tr.y*u) * (1f-v) + (bl.y*(1f-u)+br.y*u)*v
+        val eps = 0.0001f
+        repeat(10) {
+            val mapped = map(Point(x,y)) ?: return null
+            val ex = mapped.x-u; val ey = mapped.y-v
+            if (kotlin.math.abs(ex)+kotlin.math.abs(ey) < 0.00001f) return Point(x,y)
+            val mx = map(Point(x+eps,y)) ?: return null
+            val my = map(Point(x,y+eps)) ?: return null
+            val j00=(mx.x-mapped.x)/eps; val j10=(mx.y-mapped.y)/eps
+            val j01=(my.x-mapped.x)/eps; val j11=(my.y-mapped.y)/eps
+            val det=j00*j11-j01*j10
+            if(kotlin.math.abs(det)<1e-8f)return null
+            val dx=(ex*j11-ey*j01)/det
+            val dy=(ey*j00-ex*j10)/det
+            x-=dx; y-=dy
+            if(!x.isFinite()||!y.isFinite())return null
+        }
+        val check=map(Point(x,y)) ?: return null
+        return if(kotlin.math.abs(check.x-u)+kotlin.math.abs(check.y-v)<0.002f) Point(x,y) else null
     }
 
     fun map(screenPoint: Point): Point? {
