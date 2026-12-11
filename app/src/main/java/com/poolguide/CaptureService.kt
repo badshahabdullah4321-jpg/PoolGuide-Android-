@@ -136,8 +136,8 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    // Finds compact, near-circular bright-neutral regions that sit on green felt.
-    // These are white-ball candidates, not yet a guaranteed cue-ball identity.
+    // Finds compact, near-circular solid-white regions independent of table colour.
+    // Table-boundary detection is a later refinement; candidates are not guaranteed cue-ball identity.
     private fun detectWhiteBallCandidates(image: Image): String {
         val plane = image.planes[0]
         val buffer = plane.buffer
@@ -152,7 +152,6 @@ class CaptureService : Service() {
         val gridW = (width + step - 1) / step
         val gridH = (height + step - 1) / step
         val white = BooleanArray(gridW * gridH)
-        val green = BooleanArray(gridW * gridH)
         val shaft = BooleanArray(gridW * gridH)
 
         for (gy in 0 until gridH) {
@@ -165,7 +164,6 @@ class CaptureService : Service() {
                 val g = buffer.get(offset + 1).toInt() and 255
                 val b = buffer.get(offset + 2).toInt() and 255
                 val idx = gy * gridW + gx
-                green[idx] = g > r * 1.12 && g > b * 1.05 && g in 40..225
                 val brightest = max(r, max(g, b))
                 val darkest = min(r, min(g, b))
                 // Cue-ball pixels are close to neutral white. A tighter colour spread
@@ -173,26 +171,11 @@ class CaptureService : Service() {
                 white[idx] = r >= 190 && g >= 190 && b >= 185 && brightest - darkest <= 34
                 val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
                 val neutralShaft = brightest in 85..205 && brightest - darkest <= 34
-                shaft[idx] = !green[idx] && !white[idx] && (woodTone || neutralShaft)
+                shaft[idx] = !white[idx] && (woodTone || neutralShaft)
             }
         }
-        // Estimate the playable table region from the green-felt pixels.
-        // Candidates outside this region are likely UI text, buttons, or other screen graphics.
-        var feltMinX = gridW
-        var feltMaxX = -1
-        var feltMinY = gridH
-        var feltMaxY = -1
-        for (i in green.indices) {
-            if (green[i]) {
-                val x = i % gridW
-                val y = i / gridW
-                feltMinX = min(feltMinX, x)
-                feltMaxX = max(feltMaxX, x)
-                feltMinY = min(feltMinY, y)
-                feltMaxY = max(feltMaxY, y)
-            }
-        }
-        val hasFeltRegion = feltMaxX >= feltMinX && feltMaxY >= feltMinY
+        // Do not assume a green table: candidate filtering below uses ball geometry
+        // and solid-white coverage, regardless of the felt/table theme.
         val visited = BooleanArray(gridW * gridH)
         val queue = ArrayDeque<Int>()
         val candidates = ArrayList<Pair<Float, Float>>()
@@ -244,9 +227,6 @@ class CaptureService : Service() {
 
             val gridCenterX = sumX.toFloat() / count
             val gridCenterY = sumY.toFloat() / count
-            if (hasFeltRegion && (gridCenterX < feltMinX - 2 || gridCenterX > feltMaxX + 2 ||
-                gridCenterY < feltMinY - 2 || gridCenterY > feltMaxY + 2)) continue
-
             // Check how much of a ball-sized circular area around this component
             // is neutral white. A solid-white cue ball should score higher than
             // the partial white stripe/highlight on a coloured object ball.
@@ -266,32 +246,17 @@ class CaptureService : Service() {
             val whiteCoverage = if (diskTotal == 0) 0f else diskWhite.toFloat() / diskTotal
             if (whiteCoverage < 0.18f) continue
 
-            var nearbyGreen = 0
-            var nearbyTotal = 0
-            for (y in max(0, minY - 2)..min(gridH - 1, maxY + 2)) {
-                for (x in max(0, minX - 2)..min(gridW - 1, maxX + 2)) {
-                    val idx = y * gridW + x
-                    if (x < minX || x > maxX || y < minY || y > maxY) {
-                        nearbyTotal++
-                        if (green[idx]) nearbyGreen++
-                    }
-                }
-            }
-            val feltRatio = if (nearbyTotal == 0) 0f else nearbyGreen.toFloat() / nearbyTotal
-            if (feltRatio < 0.16f) continue
-
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
             // Rank compact, near-circular, bright-neutral components surrounded by felt.
             // This selects the best cue-ball candidate; it is not proof of ball identity.
             val shapeScore = (1f - kotlin.math.abs(1f - ratio) / 0.8f).coerceIn(0f, 1f)
             val fillScore = ((fillRatio - 0.12f) / 0.48f).coerceIn(0f, 1f)
-            val feltScore = ((feltRatio - 0.16f) / 0.50f).coerceIn(0f, 1f)
             val sizeGrid = (boxW + boxH) / 2f
             val sizeScore = (1f - kotlin.math.abs(sizeGrid - 8.5f) / 8.5f).coerceIn(0f, 1f)
             val solidWhiteScore = ((whiteCoverage - 0.18f) / 0.62f).coerceIn(0f, 1f)
-            val candidateScore = shapeScore * 0.25f + fillScore * 0.15f +
-                feltScore * 0.15f + sizeScore * 0.10f + solidWhiteScore * 0.35f
+            val candidateScore = shapeScore * 0.30f + fillScore * 0.20f +
+                sizeScore * 0.15f + solidWhiteScore * 0.35f
             candidates.add(centerX to centerY)
             candidateGridCenters.add(gridCenterX to gridCenterY)
             candidateScores.add(candidateScore)
@@ -365,7 +330,7 @@ class CaptureService : Service() {
             stableCueFrames = 0
         }
         return if (positions.isEmpty()) {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
         } else {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
