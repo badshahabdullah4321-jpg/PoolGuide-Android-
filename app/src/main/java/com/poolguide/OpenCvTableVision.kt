@@ -1,0 +1,70 @@
+package com.poolguide
+
+import org.opencv.core.*
+import org.opencv.imgproc.Imgproc
+import kotlin.math.*
+
+/** Color-independent table quadrilateral and ball detector on a downsampled RGBA frame.
+ * Six pocket coordinates are geometry estimates from the table, not confirmed dark-hole detections. */
+class OpenCvTableVision {
+ data class P(val x:Float,val y:Float)
+ data class Ball(val center:P,val radius:Float,val brightness:Double)
+ data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?)
+ fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
+  if(w<64||h<64||bytes.size!=w*h*4)return null
+  val src=Mat(h,w,CvType.CV_8UC4);val gray=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
+  try {
+   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY)
+   Imgproc.GaussianBlur(gray,blur,Size(5.0,5.0),1.2);Imgproc.Canny(blur,edges,45.0,130.0);edges.copyTo(input)
+   val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE)
+   val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null)return null
+   val mask=Mat.zeros(h,w,CvType.CV_8UC1);val polygon=MatOfPoint(*quad.toTypedArray())
+   Imgproc.fillConvexPoly(mask,polygon,Scalar(255.0));val roi=Mat();gray.copyTo(roi,mask)
+   val tableW=(dist(quad[0],quad[1])+dist(quad[3],quad[2]))/2
+   val minR=max(3,(tableW*.010).toInt());val maxR=max(minR+2,(tableW*.030).toInt())
+   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(8.0,minR*1.65),110.0,25.0,minR,maxR)
+   val found=ArrayList<Ball>()
+   for(i in 0 until circles.cols()){
+    val v=circles.get(0,i)?:continue;if(v.size<3)continue
+    val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y))continue
+    val x0=max(0,(x-r*.4).toInt());val y0=max(0,(y-r*.4).toInt())
+    val sw=min(w-x0,max(1,(r*.8).toInt()));val sh=min(h-y0,max(1,(r*.8).toInt()))
+    val patch=gray.submat(Rect(x0,y0,sw,sh));val brightness=Core.mean(patch).get(0);patch.release()
+    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),brightness))
+   }
+   val balls=ArrayList<Ball>()
+   for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot((it.center.x-b.center.x).toDouble(),(it.center.y-b.center.y).toDouble())<max(it.radius,b.radius)*1.5})balls.add(b)
+   val cue=balls.filter{it.brightness>=170.0}.maxByOrNull{it.brightness}
+   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
+   val pockets=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3]).map{P((it.x/w).toFloat(),(it.y/h).toFloat())}
+   val angle=cue?.let{cueLine(edges,it.center,w,h,tableW)}
+   val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,angle)
+   mask.release();polygon.release();roi.release();return result
+  }finally{src.release();gray.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
+ }
+ private fun findQuad(cs:List<MatOfPoint>,w:Int,h:Int):List<Point>?{
+  var best:List<Point>?=null;var bestArea=0.0
+  for(c in cs){val area=abs(Imgproc.contourArea(c));if(area<w.toDouble()*h*.12||area>w.toDouble()*h*.92)continue
+   val curve=MatOfPoint2f(*c.toArray());val approx=MatOfPoint2f()
+   Imgproc.approxPolyDP(curve,approx,Imgproc.arcLength(curve,true)*.025,true)
+   val p=approx.toArray().toList();curve.release();approx.release();if(p.size!=4||!convex(p))continue
+   val q=order(p);val tw=(dist(q[0],q[1])+dist(q[3],q[2]))/2;val th=(dist(q[0],q[3])+dist(q[1],q[2]))/2
+   if(tw<th*1.25||tw/th>3.2)continue;if(area>bestArea){bestArea=area;best=q}
+  };return best
+ }
+ private fun order(p:List<Point>):List<Point>{
+  val cx=p.map{it.x}.average();val cy=p.map{it.y}.average();val s=p.sortedBy{atan2(it.y-cy,it.x-cx)}
+  val k=s.indices.minBy{s[it].x+s[it].y};val r=s.drop(k)+s.take(k)
+  return if(r[1].x>r[3].x)r else listOf(r[0],r[3],r[2],r[1])
+ }
+ private fun convex(p:List<Point>):Boolean{var sign=0;for(i in 0..3){val a=p[i];val b=p[(i+1)%4];val c=p[(i+2)%4];val z=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);if(abs(z)<1)return false;val s=if(z>0)1 else -1;if(sign!=0&&sign!=s)return false;sign=s};return true}
+ private fun inside(p:List<Point>,x:Double,y:Double):Boolean{var yes=false;var j=p.size-1;for(i in p.indices){val a=p[i];val b=p[j];if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y+1e-9)+a.x)yes=!yes;j=i};return yes}
+ private fun cueLine(edges:Mat,cue:P,w:Int,h:Int,tableW:Double):Double?{
+  val cx=(cue.x*w).toInt();val cy=(cue.y*h).toInt();val r=max(24,(tableW*.22).toInt());val x0=max(0,cx-r);val y0=max(0,cy-r);val rw=min(w-x0,2*r);val rh=min(h-y0,2*r);if(rw<8||rh<8)return null
+  val roi=edges.submat(Rect(x0,y0,rw,rh));val lines=Mat()
+  try{Imgproc.HoughLinesP(roi,lines,1.0,Math.PI/180,35,max(16.0,tableW*.06),max(4.0,tableW*.015));var angle:Double?=null;var scoreBest=Double.NEGATIVE_INFINITY
+   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val dx=v[2]-v[0];val dy=v[3]-v[1];val length=hypot(dx,dy);val mx=(v[0]+v[2])/2+x0;val my=(v[1]+v[3])/2+y0;val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25;if(score>scoreBest){scoreBest=score;angle=Math.toDegrees(atan2(dy,dx))}};return angle
+  }finally{roi.release();lines.release()}
+ }
+ private fun dist(a:Point,b:Point)=hypot(a.x-b.x,a.y-b.y)
+}
