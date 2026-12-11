@@ -78,7 +78,16 @@ class OpenCvTableVision {
   val cx=(cue.x*w).toInt();val cy=(cue.y*h).toInt();val r=max(24,(tableW*.22).toInt());val x0=max(0,cx-r);val y0=max(0,cy-r);val rw=min(w-x0,2*r);val rh=min(h-y0,2*r);if(rw<8||rh<8)return null
   val roi=edges.submat(Rect(x0,y0,rw,rh));val lines=Mat()
   try{Imgproc.HoughLinesP(roi,lines,1.0,Math.PI/180,35,max(16.0,tableW*.06),max(4.0,tableW*.015));var angle:Double?=null;var scoreBest=Double.NEGATIVE_INFINITY;var lengthBest=0.0
-   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val dx=v[2]-v[0];val dy=v[3]-v[1];val length=hypot(dx,dy);val mx=(v[0]+v[2])/2+x0;val my=(v[1]+v[3])/2+y0;val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25;if(score>scoreBest){scoreBest=score;lengthBest=length;angle=Math.toDegrees(atan2(dy,dx))}};return angle?.let{it to (lengthBest/tableW).toFloat().coerceIn(0f,1f)}
+   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val x1=v[0]+x0;val y1=v[1]+y0;val x2=v[2]+x0;val y2=v[3]+y0
+    val dx=x2-x1;val dy=y2-y1;val length=hypot(dx,dy);val mx=(x1+x2)/2;val my=(y1+y2)/2
+    val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25
+    if(score>scoreBest){
+     scoreBest=score;lengthBest=length
+     val d1=hypot(x1-cx.toDouble(),y1-cy.toDouble());val d2=hypot(x2-cx.toDouble(),y2-cy.toDouble())
+     val nearX=if(d1<d2)x1 else x2;val nearY=if(d1<d2)y1 else y2
+     val farX=if(d1<d2)x2 else x1;val farY=if(d1<d2)y2 else y1
+     angle=Math.toDegrees(atan2(nearY-farY,nearX-farX))
+    }};return angle?.let{it to (lengthBest/tableW/0.35).toFloat().coerceIn(0f,1f)}
   }finally{roi.release();lines.release()}
  }
  private fun dist(a:Point,b:Point)=hypot(a.x-b.x,a.y-b.y)
