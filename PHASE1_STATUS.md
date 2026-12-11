@@ -61,3 +61,26 @@ Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick d
 - [x] Add unit tests for top/bottom HUD rejection, central-band acceptance, edge rejection and non-finite coordinates.
 - [ ] This gate is only a screen-space heuristic, not true table/rail localization. It may reject a ball if the game layout places the table outside this band.
 - [ ] Actual table quadrilateral/bed detection remains the required next step; no cue-ball identity is claimed.
+
+## Integrated OpenCV live-vision and guideline pass (2026-12-11)
+- [x] Add official OpenCV Android AAR 4.10.0 from Maven Central (Apache-2.0); package only arm64-v8a and armeabi-v7a native ABIs.
+- [x] Add downsampled, color-independent grayscale/Canny contour pipeline to propose a four-corner table quadrilateral. This does not rely on green felt.
+- [x] Restrict legacy white-ball components to the detected quadrilateral when OpenCV returns a table candidate; retain conservative screen-band fallback if no table quad is found.
+- [x] Add Hough-circle detection for object-ball candidates inside the table ROI and brightness-based cue-ball proposal.
+- [x] Add six pocket candidate localization around table corners and side midpoints using local dark-pixel centroids and confidence evidence. Pocket seeds are geometry-based; this is not yet a guaranteed independent pocket-hole detector.
+- [x] Add Hough line proposal near the cue-ball candidate; orient the axis from the farther shaft endpoint toward the cue ball.
+- [x] Add a three-frame circular-angle temporal stability gate for the OpenCV cue-axis proposal.
+- [x] Connect detected ball centers, estimated six pocket centers and stable cue axis to LiveShotEngine, ShotPathCalculator and PocketShotPlanner for first-collision / direct-pocket guidance.
+- [x] Add inverse homography mapping for converting calculated table-space points back to screen-space overlay coordinates.
+- [x] Extend the non-touchable overlay to draw cue ray, cue-to-ghost-ball segment and object-ball-to-pocket segment when the live engine supplies a proposal.
+- [x] Add unit tests for temporal cue-axis stability, live geometry bridge and inverse perspective mapping.
+- [x] CI unit tests, debug APK build, APK verification and artifact upload passed in workflow run 48881718054 (commit d8ffa56b77c1b1ca29e07ba89223c18af76d6101).
+- [ ] Validate actual table-corner, circle, pocket and cue-axis detections on the Nubia Focus 2 with the game visible. CI cannot prove live visual accuracy.
+- [ ] Confirm cue-ball classification against the plain-white cue ball across lighting, reflections, and multiple table themes.
+- [ ] Confirm all six pocket centers against actual game pockets; dark-pixel confidence may be confused by rail shadows or theme graphics.
+- [ ] Confirm object-ball circle count and false-positive rate in a full live table scene.
+- [ ] Validate overlay alignment and direct-pocket/collision line accuracy in the game. The geometric model still omits spin, throw, speed and friction, and the live planner currently prioritizes direct-pocket alignment rather than complete bank-shot selection.
+- [ ] Validate multiple table colours/styles and portrait/landscape layout in real gameplay. No theme-wide accuracy claim is made.
+
+## Current honest completion gate
+The software pipeline is now integrated and its JVM tests plus Android debug build pass. The seven requested development items have implementation work in place, but actual pocket-hole confirmation, live-game accuracy, overlay alignment, and multi-theme validation remain device-validation gates. Do not mark the project fully complete or hand over this build as final until those checks pass.
