@@ -281,11 +281,17 @@ class CaptureService : Service() {
         if (bestIndex >= 0 && bestProposal != null) {
             val ball = candidates[bestIndex]
             val proposal = bestProposal!!
+            // Use a common pixel scale on both axes. Normalizing X by width and
+            // Y by height independently would distort angles on portrait screens.
+            val ballPoint = CueDirectionTracker.Point(
+                ball.first,
+                ball.second * height.toFloat() / width.toFloat()
+            )
             val butt = CueDirectionTracker.Point(
                 (proposal.buttGridX * step / width).coerceIn(0f, 1f),
-                (proposal.buttGridY * step / height).coerceIn(0f, 1f)
+                (proposal.buttGridY * step / width).coerceIn(0f, 1f)
             )
-            val estimate = cueDirectionTracker.update(CueDirectionTracker.Point(ball.first, ball.second), butt)
+            val estimate = cueDirectionTracker.update(ballPoint, butt)
             if (estimate != null) {
                 directionLine = "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; candidate-based, not confirmed)"
             }
