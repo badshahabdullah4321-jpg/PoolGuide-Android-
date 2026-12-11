@@ -2,34 +2,50 @@
 
 Updated: 2026-12-11
 
+## Research findings and implementation decisions
+
+- The 2018 Yale 8 Ball Pool screen-perception study warns that the game's moving white guide line and hollow target circle can be mistaken for balls. PoolGuide therefore keeps cue-stick confirmation separate from white-ball detection and requires independent shaft/edge evidence before drawing the cue ray.
+- The 2023 billiards MOLT paper supports local tracking with appearance and position cues under low-resolution/low-frame-rate conditions. PoolGuide uses a lightweight on-device approximation (predicted local position + appearance-aware global assignment), not a direct copy of MOLT.
+- The 2025 pix2pockets work supports table-marking detection and homography, but its still-image dataset/model does not provide a ready-made moving cue-stick or six-pocket live detector for this mobile game.
+- Android MediaProjection is appropriate for local screen capture; each capture session remains user-consented and foreground-service based.
+- No green-felt assumption is permitted. The table theme may vary.
+
 ## Current implementation
 
 - [x] Android MediaProjection capture and foreground service; real-device smoke test previously passed on Nubia Focus 2 / Android 16.
 - [x] OpenCV 4.10.0 Android AAR (Apache-2.0), local on-device processing only; native APK ABIs restricted to arm64-v8a and armeabi-v7a.
-- [x] Table-bed candidate detection from grayscale edges, external contours and four-corner polygon geometry. No green-felt threshold is used. Candidates are constrained by pool-table-like aspect ratio and minimum dimensions.
-- [x] Perspective calibration maps the detected playing area into a 2:1 canonical pool-table coordinate space (not a square). Inverse mapping returns calculated guide points to screen coordinates.
-- [x] Hough-circle detection proposes all visible ball centers/radii within the table ROI; pocket-neighbour exclusion reduces false circles.
-- [x] Cue-ball classification uses mean HSV saturation/value over the interior disk of each detected ball. It favours a bright, low-saturation, plain-white ball rather than a single white highlight.
-- [x] Six pocket positions are seeded from the four table corners and the two long-rail midpoints, then locally adjusted using dark-region centroids and assigned visual-evidence confidence.
-- [x] Cue-stick axis proposals use Hough line segments near the white cue-ball candidate. A segment must terminate near the ball edge, extend away from it, and pass a radial-alignment test; this helps reject a line that starts at the ball centre.
-- [x] Cue-axis direction is temporally stabilized across three consecutive frames with circular-angle averaging and sudden-jump rejection.
-- [x] Visible ball detections are associated across consecutive frames using pixel-space distance and appearance similarity, then position-smoothed; stale tracks expire after missed frames.
-- [x] Live detections are passed to the shot engine. Direct-pocket suggestions require a first-collision match, pocket visual evidence, an in-table ghost-ball position, and an unobstructed object-ball-to-pocket path.
-- [x] Overlay draws the cue direction and available cue-to-ghost-ball / object-ball-to-pocket segments. It clears the old cue ray when the live visual lock is lost.
-- [x] Unit tests cover table homography and inverse mapping, 2:1 geometry, cue-ball white-vs-colour classification, ball association/smoothing, cue-axis temporal stability, live shot geometry and weak-pocket-evidence rejection.
+- [x] Table-bed candidate detection from grayscale edges, external contours and four-corner polygon geometry. No green-felt threshold is used.
+- [x] Perspective calibration maps the detected playing area into a 2:1 canonical pool-table coordinate space.
+- [x] Hough-circle proposals for visible ball centers/radii; plain-white cue-ball classification uses whole-ball HSV evidence.
+- [x] Ball association upgraded from greedy nearest-pair matching to predicted-position, appearance-aware global assignment with bounded smoothing.
+- [x] Pocket confidence now includes dark coverage and compactness/aspect evidence; coordinates are still seeded from six expected rail locations and are not independently confirmed pocket detections.
+- [x] Cue-axis overlay requires agreement between the OpenCV edge-line proposal and a separate shaft-colour/shape trace near the detected cue ball.
+- [x] Cue temporal smoothing uses a bounded sliding window so gradual cue rotation is followed instead of averaged across the whole session.
+- [x] Live frame sampling target reduced from 350 ms to 120 ms; busy frames are skipped rather than queued indefinitely.
+- [x] Shot planner rejects a candidate if either the cue-to-ghost-ball path or object-ball-to-pocket path is obstructed.
+- [x] Transparent overlay remains non-touchable and is cleared when the cue-axis lock is lost.
 
 ## Important limits (do not mark as proven)
 
-- Table corners are computer-vision candidates from the largest plausible edge quadrilateral. A full live match with multiple table themes is still needed to verify that the chosen quadrilateral is always the playing surface.
-- Ball circles are Hough proposals; occluded, overlapping or blurred balls can be missed or duplicated.
-- Pocket positions are geometry-derived candidates with local dark-region evidence, not six independently recognized pocket-hole objects. Theme graphics and rail shadows can affect confidence. The shot engine refuses to use weak-confidence pockets.
-- Cue-stick detection is an edge-line proposal near the cue ball, not a trained stick detector. The three-frame lock improves stability but must be checked against the game's aiming guide, stick skins, highlights and different table themes.
-- Shot prediction is geometric and simplified. It does not model spin/English, speed, throw, friction, ball restitution variations or all multi-cushion outcomes. The live overlay currently prioritizes a clear direct-pocket line and otherwise shows the first collision/cushion estimate.
-- Overlay permissions, pixel alignment, thermal/performance behaviour and long-session stability must be checked on the actual Nubia Focus 2. CI cannot test another device's screen composition.
+- Table corners are still candidates from the largest plausible edge quadrilateral; a full live match with multiple table themes is needed to verify that the chosen quadrilateral is always the playing surface.
+- Hough circles can miss occluded, overlapping or blurred balls; tracking cannot recover a ball that is never detected.
+- Pocket positions are geometry-seeded with local dark-region evidence, not six independently recognized pocket-hole objects. Theme graphics and rail shadows can affect confidence.
+- Cue-stick detection is an edge-line proposal cross-checked against a shaft-colour/shape trace. A game aiming guide or rail graphic may still resemble the cue; the cross-check reduces but does not eliminate this risk.
+- Shot prediction is simplified 2-D geometry. It does not model spin/English, speed, throw, friction, restitution variations or all multi-cushion outcomes.
+- The 120 ms target is a scheduling target, not a measured 8.3 FPS guarantee. Actual processing speed, thermal behaviour, overlay alignment and long-session stability must be checked on the Nubia Focus 2.
+
+## Research references
+
+- 2018 Yale University, *Creating an Autonomous System to Play Pool*: https://cpsc659-bim.gitlab.io/f18/assets/reports/Pool.pdf
+- Rodriguez-Lozano et al. (2023), *3D reconstruction system and multiobject local tracking algorithm designed for billiards*: https://link.springer.com/article/10.1007/s10489-023-04542-3
+- Schiøtt et al. (2025), *pix2pockets: Shot Suggestions in 8-Ball Pool from a Single Image in the Wild*: https://pix2pockets.compute.dtu.dk/
+- Park & Park (2022), *Intelligent Carom Billiards Assistive System*: https://journals.sagepub.com/doi/full/10.1177/17298806221118865
+- Android MediaProjection guidance: https://developer.android.com/media/grow/media-projection
+- OpenCV Android performance guidance: https://opencv.org/android-best-practices/
 
 ## Final acceptance gate
 
-The code pipeline is integrated and will be considered build-ready only after CI passes on the final commit. The project is not fully validated until one consolidated real-device session checks:
+CI tests/build must pass on the final commit. The project is not fully validated until one consolidated real-device session checks:
 1. Table quadrilateral on more than one table colour/theme.
 2. Cue-ball identity and the full visible ball count.
 3. All six pocket positions and confidence.

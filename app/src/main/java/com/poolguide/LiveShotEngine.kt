@@ -64,8 +64,22 @@ class LiveShotEngine {
      }
     }
     if(blocked)continue
+    // Reject a candidate if another ball blocks the cue-to-ghost-ball path.
+    val cuePathX=ghost.x-cue.x;val cuePathY=ghost.y-cue.y
+    val cuePathLength2=cuePathX*cuePathX+cuePathY*cuePathY
+    if(cuePathLength2<=1e-8f)continue
+    val cuePathBlocked=mapped.indices.any{j->
+     if(j==cueIndex||j==ballIndex)false else{
+      val ox=mapped[j].x-cue.x;val oy=mapped[j].y-cue.y
+      val t=((ox*cuePathX+oy*cuePathY)/cuePathLength2).coerceIn(0f,1f)
+      val px=cue.x+t*cuePathX;val py=cue.y+t*cuePathY
+      val clearance=radii[j]+radii[cueIndex]*0.85f
+      t>0.02f&&t<0.98f&&hypot((mapped[j].x-px).toDouble(),(mapped[j].y-py).toDouble())<clearance
+     }
+    }
+    if(cuePathBlocked)continue
     val vx=ghost.x-cue.x;val vy=ghost.y-cue.y
-    val length=sqrt(vx*vx+vy*vy);if(length<=1e-5f)continue
+    val length=sqrt(vx*vx+vy*vy);if(length<=1e-5f
     val alignment=(vx/length*dx+vy/length*dy)/sqrt(dx*dx+dy*dy).coerceAtLeast(1e-6f)
     val score=(1f-alignment)*4f+length
     if(alignment>0.70f&&score<bestScore){bestScore=score;best=Triple(ballIndex,pi,plan)}

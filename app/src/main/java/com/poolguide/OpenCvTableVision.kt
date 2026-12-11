@@ -8,7 +8,7 @@ import kotlin.math.*
  * Six pocket coordinates are geometry estimates from the table, not confirmed dark-hole detections. */
 class OpenCvTableVision {
  data class P(val x:Float,val y:Float)
- data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float)
+ data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float,val hue:Double=0.0,val saturation:Double=0.0)
  data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?,val cueLineConfidence:Float,val pocketConfidence:List<Float>)
  fun containsNormalized(corners:List<P>,x:Float,y:Float):Boolean {
   if(corners.size!=4||!x.isFinite()||!y.isFinite())return false
@@ -45,7 +45,7 @@ class OpenCvTableVision {
     val hsvMean=Core.mean(hsvPatch,diskMask).`val`
     val whiteScore=CueBallClassifier.whiteScore(hsvMean[1],hsvMean[2])
     grayPatch.release();hsvPatch.release();diskMask.release()
-    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore))
+    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore,hsvMean[0],hsvMean[1]))
    }
    val balls=ArrayList<Ball>()
    for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot(((it.center.x-b.center.x)*w).toDouble(),((it.center.y-b.center.y)*h).toDouble())<max(it.radius,b.radius)*w*1.5})balls.add(b)
@@ -67,8 +67,29 @@ class OpenCvTableVision {
       }
      }
     }
-    val confidence=if(total>0)(dark.toFloat()/total).coerceIn(0f,1f) else 0f
-    val localized=if(dark>=4&&weightSum>0.0){
+    var minDarkX=Int.MAX_VALUE;var maxDarkX=Int.MIN_VALUE
+    var minDarkY=Int.MAX_VALUE;var maxDarkY=Int.MIN_VALUE
+    if(dark>0){
+     for(py in max(0,(expected.y-pr).toInt())..min(h-1,(expected.y+pr).toInt())){
+      for(px in max(0,(expected.x-pr).toInt())..min(w-1,(expected.x+pr).toInt())){
+       val ox=px-expected.x;val oy=py-expected.y
+       if(ox*ox+oy*oy>pr.toDouble()*pr.toDouble())continue
+       if((gray.get(py,px)?.getOrNull(0)?:255.0)<75.0){
+        minDarkX=min(minDarkX,px);maxDarkX=max(maxDarkX,px)
+        minDarkY=min(minDarkY,py);maxDarkY=max(maxDarkY,py)
+       }
+      }
+     }
+    }
+    val boxW=if(dark>0)max(1,maxDarkX-minDarkX+1) else 1
+    val boxH=if(dark>0)max(1,maxDarkY-minDarkY+1) else 1
+    val compactness=if(dark>0)(dark.toFloat()/(boxW*boxH)).coerceIn(0f,1f) else 0f
+    val aspect=boxW.toFloat()/boxH.toFloat()
+    val aspectScore=if(aspect in 0.40f..2.50f)1f else 0.35f
+    val darkCoverage=if(total>0)(dark.toFloat()/total).coerceIn(0f,1f) else 0f
+    val sampleScore=(dark/8f).coerceIn(0f,1f)
+    val confidence=(darkCoverage*0.55f+compactness*0.30f+aspectScore*0.15f)*sampleScore
+    val localized=if(dark>=4&&weightSum>0.0&&confidence>=0.18f){
      val cx=(weightedX/weightSum).coerceIn(expected.x-pr*0.7,expected.x+pr*0.7)
      val cy=(weightedY/weightSum).coerceIn(expected.y-pr*0.7,expected.y+pr*0.7)
      Point(cx,cy)

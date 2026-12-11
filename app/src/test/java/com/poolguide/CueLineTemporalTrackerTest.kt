@@ -27,4 +27,12 @@ class CueLineTemporalTrackerTest {
   assertNull(t.update(90f,.8f));assertNull(t.update(90f,.8f))
   assertNotNull(t.update(91f,.8f))
  }
+ @Test fun followsGradualCueRotationInsteadOfAveragingTheWholeSession(){
+  val t=CueLineTemporalTracker()
+  t.update(0f,.9f);t.update(8f,.9f);val first=t.update(16f,.9f)!!
+  assertEquals(8f,first.angleDegrees,1.5f)
+  val second=t.update(24f,.9f)!!
+  assertEquals(16f,second.angleDegrees,1.5f)
+  assertEquals(3,second.frames)
+ }
 }

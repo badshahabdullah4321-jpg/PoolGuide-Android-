@@ -29,6 +29,7 @@ class CaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "poolguide_capture"
         private const val NOTIFICATION_ID = 41
+        private const val FRAME_INTERVAL_MS = 120L
     }
 
     private var projection: MediaProjection? = null
@@ -43,10 +44,7 @@ class CaptureService : Service() {
     private val liveShotEngine = LiveShotEngine()
     private val cueLineTemporalTracker = CueLineTemporalTracker()
     private val ballTemporalTracker = BallTemporalTracker()
-    private val cueShaftDetector = CueShaftDetector()
-    private val cueDirectionTracker = CueDirectionTracker()
-    private var lastCueAngle: Float? = null
-    private var stableCueFrames = 0
+    private val cueShaftDetector = CueShaftDetector(minRun = 7)
 
     override fun onCreate() {
         super.onCreate()
@@ -101,7 +99,7 @@ class CaptureService : Service() {
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
             reader?.setOnImageAvailableListener({ source ->
                 val now = System.currentTimeMillis()
-                if (now - lastFrameAt < 350 || !processing.compareAndSet(false, true)) {
+                if (now - lastFrameAt < FRAME_INTERVAL_MS || !processing.compareAndSet(false, true)) {
                     source.acquireLatestImage()?.close()
                     return@setOnImageAvailableListener
                 }
@@ -182,8 +180,9 @@ class CaptureService : Service() {
                 // reduces white UI/text and coloured-ball highlights.
                 white[idx] = r >= 190 && g >= 190 && b >= 185 && brightest - darkest <= 34
                 val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
-                val neutralShaft = brightest in 85..205 && brightest - darkest <= 34
-                shaft[idx] = !white[idx] && (woodTone || neutralShaft)
+                val neutralShaft = brightest in 85..225 && brightest - darkest <= 36
+                // Keep pale/white cue-stick skins in the shaft mask; radial search starts beyond the cue-ball disk.
+                shaft[idx] = woodTone || neutralShaft
             }
         }
         val rawCvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
@@ -197,9 +196,21 @@ class CaptureService : Service() {
             ballTemporalTracker.reset()
             null
         }
-        val stableCvCueLine = if (cvResult?.cueLineAngle != null) {
-            cueLineTemporalTracker.update(cvResult.cueLineAngle.toFloat(), cvResult.cueLineConfidence)
-        } else {
+        // A grayscale edge line alone may be the game's aiming guide. Confirm it
+        // against an independent elongated shaft-colour trace near the cue ball.
+        val shaftProposal = cvResult?.cueBall?.let {
+            cueShaftDetector.detect(shaft, gridW, gridH, it.center.x * gridW, it.center.y * gridH)
+        }
+        val shaftForwardAngle = shaftProposal?.let {
+            Math.toDegrees(kotlin.math.atan2(-it.outwardY.toDouble(), -it.outwardX.toDouble())).toFloat()
+        }
+        val fusedCue = CueAxisFusion.combine(
+            cvResult?.cueLineAngle?.toFloat(), cvResult?.cueLineConfidence ?: 0f,
+            shaftForwardAngle, shaftProposal?.confidence ?: 0f
+        )
+        val stableCvCueLine = fusedCue?.let {
+            cueLineTemporalTracker.update(it.angleDegrees, it.confidence)
+        } ?: run {
             cueLineTemporalTracker.reset()
             null
         }
@@ -365,60 +376,14 @@ class CaptureService : Service() {
             val bestLabel = if (candidateIndex == retainedIndices.firstOrNull()) " [BEST]" else ""
             "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%$bestLabel"
         }
-        // Select the strongest de-duplicated cue-ball candidate first, then search
-        // for a shaft only from that point.
         val bestIndex = retainedIndices.firstOrNull() ?: -1
-        val bestProposal: CueShaftDetector.Proposal? = if (bestIndex >= 0) {
-            val gridPoint = candidateGridCenters[bestIndex]
-            cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
-        } else null
-        var directionLine: String? = null
-        if (bestIndex >= 0 && bestProposal != null) {
-            val ball = candidates[bestIndex]
-            val proposal = bestProposal!!
-            // Use a common pixel scale on both axes. Normalizing X by width and
-            // Y by height independently would distort angles on portrait screens.
-            val ballPoint = CueDirectionTracker.Point(
-                ball.first,
-                ball.second * height.toFloat() / width.toFloat()
-            )
-            val butt = CueDirectionTracker.Point(
-                (proposal.buttGridX * step / width).coerceIn(0f, 1f),
-                (proposal.buttGridY * step / width).coerceIn(0f, 1f)
-            )
-            val estimate = cueDirectionTracker.update(ballPoint, butt)
-            if (estimate != null && proposal.confidence >= 0.60f &&
-                candidateWhiteCoverage.getOrNull(bestIndex)?.let { it >= 0.52f } == true) {
-                val previousAngle = lastCueAngle
-                val delta = if (previousAngle == null) 180f else
-                    kotlin.math.abs(((estimate.angleDegrees - previousAngle + 540f) % 360f) - 180f)
-                stableCueFrames = if (previousAngle != null && delta <= 18f) stableCueFrames + 1 else 1
-                lastCueAngle = estimate.angleDegrees
-                directionLine = if (stableCueFrames >= 3) {
-                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                        .putBoolean("overlay_valid", true)
-                        .putFloat("overlay_x", ball.first)
-                        .putFloat("overlay_y", ball.second)
-                        .putFloat("overlay_dx", estimate.directionX)
-                        .putFloat("overlay_dy", estimate.directionY)
-                        .apply()
-                    "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; stable 3+ frames, candidate-based, not confirmed)"
-                } else {
-                    getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
-                    "Cue-shaft proposal stabilizing: ${stableCueFrames}/3 consistent frames (score ${(proposal.confidence * 100).toInt()}%)."
-                }
-            } else {
-                cueDirectionTracker.reset()
-                lastCueAngle = null
-                stableCueFrames = 0
-                getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
-                directionLine = "Cue-shaft proposal or white-ball confidence too weak; waiting for a clearer line."
-            }
-        } else {
-            cueDirectionTracker.reset()
-            lastCueAngle = null
-            stableCueFrames = 0
-            getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
+        // Legacy white-component candidates remain diagnostic only. They must not
+        // overwrite the independently fused cue ray used by shot geometry.
+        val directionLine = when {
+            cvResult?.cueBall == null -> "Cue stick: waiting for a confirmed white cue-ball circle."
+            shaftProposal == null -> "Cue stick: no reliable shaft-colour trace near the cue ball."
+            stableCvCueLine == null -> "Cue stick: edge and shaft evidence not yet stable together."
+            else -> "Cue stick: edge + shaft cross-check locked at ${stableCvCueLine.angleDegrees.toInt()}°."
         }
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\n${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
