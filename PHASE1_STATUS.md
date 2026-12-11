@@ -66,7 +66,7 @@ Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick d
 - [x] Add official OpenCV Android AAR 4.10.0 from Maven Central (Apache-2.0); package only arm64-v8a and armeabi-v7a native ABIs.
 - [x] Add downsampled, color-independent grayscale/Canny contour pipeline to propose a four-corner table quadrilateral. This does not rely on green felt.
 - [x] Restrict legacy white-ball components to the detected quadrilateral when OpenCV returns a table candidate; retain conservative screen-band fallback if no table quad is found.
-- [x] Add Hough-circle detection for object-ball candidates inside the table ROI and brightness-based cue-ball proposal.
+- [x] Add Hough-circle detection for object-ball candidates inside the table ROI and brightness-based cue-ball proposal; suppress circles near the six pocket regions to reduce pocket-hole false positives.
 - [x] Add six pocket candidate localization around table corners and side midpoints using local dark-pixel centroids and confidence evidence. Pocket seeds are geometry-based; this is not yet a guaranteed independent pocket-hole detector.
 - [x] Add Hough line proposal near the cue-ball candidate; orient the axis from the farther shaft endpoint toward the cue ball.
 - [x] Add a three-frame circular-angle temporal stability gate for the OpenCV cue-axis proposal.
@@ -74,7 +74,7 @@ Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick d
 - [x] Add inverse homography mapping for converting calculated table-space points back to screen-space overlay coordinates.
 - [x] Extend the non-touchable overlay to draw cue ray, cue-to-ghost-ball segment and object-ball-to-pocket segment when the live engine supplies a proposal.
 - [x] Add unit tests for temporal cue-axis stability, live geometry bridge and inverse perspective mapping.
-- [x] CI unit tests, debug APK build, APK verification and artifact upload passed in workflow run 48881718054 (commit d8ffa56b77c1b1ca29e07ba89223c18af76d6101).
+- [x] CI unit tests, debug APK build, APK verification and artifact upload passed in workflow run 48882067021 (commit 7d98d9745fc00999eb17cb72fa3e07c475331f92).
 - [ ] Validate actual table-corner, circle, pocket and cue-axis detections on the Nubia Focus 2 with the game visible. CI cannot prove live visual accuracy.
 - [ ] Confirm cue-ball classification against the plain-white cue ball across lighting, reflections, and multiple table themes.
 - [ ] Confirm all six pocket centers against actual game pockets; dark-pixel confidence may be confused by rail shadows or theme graphics.
