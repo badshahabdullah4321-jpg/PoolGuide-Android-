@@ -48,7 +48,7 @@ class OpenCvTableVision {
     found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore))
    }
    val balls=ArrayList<Ball>()
-   for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot((it.center.x-b.center.x).toDouble(),(it.center.y-b.center.y).toDouble())<max(it.radius,b.radius)*1.5})balls.add(b)
+   for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot(((it.center.x-b.center.x)*w).toDouble(),((it.center.y-b.center.y)*h).toDouble())<max(it.radius,b.radius)*w*1.5})balls.add(b)
    val cue=balls.filter{CueBallClassifier.isCueBall(it.whiteScore,it.brightness)}.maxByOrNull{it.whiteScore}
    fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
    val pocketLocations=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3])
