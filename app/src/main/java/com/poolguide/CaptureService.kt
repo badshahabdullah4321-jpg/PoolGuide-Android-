@@ -56,6 +56,9 @@ class CaptureService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+            .putString("last_result", "Starting screen capture… waiting for first frame.")
+            .apply()
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
@@ -80,8 +83,10 @@ class CaptureService : Service() {
                         val result = detectCandidates(image!!)
                         getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("last_result", result).apply()
                     }
-                } catch (_: Exception) {
-                    getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("last_result", "Frame processing error").apply()
+                } catch (e: Exception) {
+                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                        .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                        .apply()
                 } finally {
                     image?.close()
                     processing.set(false)
@@ -92,7 +97,16 @@ class CaptureService : Service() {
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 reader?.surface, null, handler
             )
-        } catch (_: Exception) {
+            if (virtualDisplay == null) {
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                    .putString("last_result", "Capture failed: Android did not create the virtual display.")
+                    .apply()
+                stopSelf()
+            }
+        } catch (e: Exception) {
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putString("last_result", "Capture startup failed: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                .apply()
             stopSelf()
         }
         return START_NOT_STICKY
