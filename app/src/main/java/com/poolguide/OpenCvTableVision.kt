@@ -8,7 +8,7 @@ import kotlin.math.*
  * Six pocket coordinates are geometry estimates from the table, not confirmed dark-hole detections. */
 class OpenCvTableVision {
  data class P(val x:Float,val y:Float)
- data class Ball(val center:P,val radius:Float,val brightness:Double)
+ data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float)
  data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?,val cueLineConfidence:Float,val pocketConfidence:List<Float>)
  fun containsNormalized(corners:List<P>,x:Float,y:Float):Boolean {
   if(corners.size!=4||!x.isFinite()||!y.isFinite())return false
@@ -20,9 +20,9 @@ class OpenCvTableVision {
  }
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   if(w<64||h<64||bytes.size!=w*h*4)return null
-  val src=Mat(h,w,CvType.CV_8UC4);val gray=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
+  val src=Mat(h,w,CvType.CV_8UC4);val gray=Mat();val hsv=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
   try {
-   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY)
+   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.cvtColor(src,hsv,Imgproc.COLOR_RGBA2HSV)
    Imgproc.GaussianBlur(gray,blur,Size(5.0,5.0),1.2);Imgproc.Canny(blur,edges,45.0,130.0);edges.copyTo(input)
    val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE)
    val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null)return null
@@ -35,14 +35,21 @@ class OpenCvTableVision {
    for(i in 0 until circles.cols()){
     val v=circles.get(0,i)?:continue;if(v.size<3)continue
     val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y)||nearPocket(quad,x,y,maxR*1.8))continue
-    val x0=max(0,(x-r*.4).toInt());val y0=max(0,(y-r*.4).toInt())
-    val sw=min(w-x0,max(1,(r*.8).toInt()));val sh=min(h-y0,max(1,(r*.8).toInt()))
-    val patch=gray.submat(Rect(x0,y0,sw,sh));val brightness=Core.mean(patch).`val`[0];patch.release()
-    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),brightness))
+    val x0=max(0,(x-r).toInt());val y0=max(0,(y-r).toInt())
+    val x1=min(w,(x+r).toInt()+1);val y1=min(h,(y+r).toInt()+1)
+    val rect=Rect(x0,y0,max(1,x1-x0),max(1,y1-y0))
+    val grayPatch=gray.submat(rect);val hsvPatch=hsv.submat(rect)
+    val diskMask=Mat.zeros(rect.height,rect.width,CvType.CV_8UC1)
+    Imgproc.circle(diskMask,Point(x-x0,y-y0),max(1,(r*.72).toInt()),Scalar(255.0),-1)
+    val grayMean=Core.mean(grayPatch,diskMask).\`val\`[0]
+    val hsvMean=Core.mean(hsvPatch,diskMask).\`val\`
+    val whiteScore=CueBallClassifier.whiteScore(hsvMean[1],hsvMean[2])
+    grayPatch.release();hsvPatch.release();diskMask.release()
+    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore))
    }
    val balls=ArrayList<Ball>()
    for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot((it.center.x-b.center.x).toDouble(),(it.center.y-b.center.y).toDouble())<max(it.radius,b.radius)*1.5})balls.add(b)
-   val cue=balls.filter{it.brightness>=170.0}.maxByOrNull{it.brightness}
+   val cue=balls.filter{CueBallClassifier.isCueBall(it.whiteScore,it.brightness)}.maxByOrNull{it.whiteScore}
    fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
    val pocketLocations=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3])
    val pocketDetections=pocketLocations.map { expected ->
@@ -70,10 +77,10 @@ class OpenCvTableVision {
    }
    val pockets=pocketDetections.map{P((it.first.x/w).toFloat(),(it.first.y/h).toFloat())}
    val pocketConfidence=pocketDetections.map{it.second}
-   val line=cue?.let{cueLine(edges,it.center,w,h,tableW)}
+   val line=cue?.let{cueLine(edges,it.center,it.radius*w,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
-  }finally{src.release();gray.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
+  }finally{src.release();gray.release();hsv.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
  }
  private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
@@ -88,7 +95,9 @@ class OpenCvTableVision {
    Imgproc.approxPolyDP(curve,approx,Imgproc.arcLength(curve,true)*.025,true)
    val p=approx.toArray().toList();curve.release();approx.release();if(p.size!=4||!convex(p))continue
    val q=order(p);val tw=(dist(q[0],q[1])+dist(q[3],q[2]))/2;val th=(dist(q[0],q[3])+dist(q[1],q[2]))/2
-   if(tw<th*1.25||tw/th>3.2)continue;if(area>bestArea){bestArea=area;best=q}
+   if(tw<th*1.55||tw/th>2.75)continue
+   if(tw<w*.28||th<h*.18)continue
+   if(area>bestArea){bestArea=area;best=q}
   };return best
  }
  private fun order(p:List<Point>):List<Point>{
@@ -98,20 +107,38 @@ class OpenCvTableVision {
  }
  private fun convex(p:List<Point>):Boolean{var sign=0;for(i in 0..3){val a=p[i];val b=p[(i+1)%4];val c=p[(i+2)%4];val z=(b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);if(abs(z)<1)return false;val s=if(z>0)1 else -1;if(sign!=0&&sign!=s)return false;sign=s};return true}
  private fun inside(p:List<Point>,x:Double,y:Double):Boolean{var yes=false;var j=p.size-1;for(i in p.indices){val a=p[i];val b=p[j];if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y+1e-9)+a.x)yes=!yes;j=i};return yes}
- private fun cueLine(edges:Mat,cue:P,w:Int,h:Int,tableW:Double):Pair<Double,Float>?{
-  val cx=(cue.x*w).toInt();val cy=(cue.y*h).toInt();val r=max(24,(tableW*.22).toInt());val x0=max(0,cx-r);val y0=max(0,cy-r);val rw=min(w-x0,2*r);val rh=min(h-y0,2*r);if(rw<8||rh<8)return null
+ private fun cueLine(edges:Mat,cue:P,cueRadius:Float,w:Int,h:Int,tableW:Double):Pair<Double,Float>?{
+  val cx=cue.x*w;val cy=cue.y*h
+  val radius=max(3.0,cueRadius.toDouble())
+  val roiRadius=max(24,(tableW*.25).toInt())
+  val x0=max(0,(cx-roiRadius).toInt());val y0=max(0,(cy-roiRadius).toInt())
+  val rw=min(w-x0,2*roiRadius);val rh=min(h-y0,2*roiRadius)
+  if(rw<8||rh<8)return null
   val roi=edges.submat(Rect(x0,y0,rw,rh));val lines=Mat()
-  try{Imgproc.HoughLinesP(roi,lines,1.0,Math.PI/180,35,max(16.0,tableW*.06),max(4.0,tableW*.015));var angle:Double?=null;var scoreBest=Double.NEGATIVE_INFINITY;var lengthBest=0.0
-   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val x1=v[0]+x0;val y1=v[1]+y0;val x2=v[2]+x0;val y2=v[3]+y0
-    val dx=x2-x1;val dy=y2-y1;val length=hypot(dx,dy);val mx=(x1+x2)/2;val my=(y1+y2)/2
-    val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25
-    if(score>scoreBest){
-     scoreBest=score;lengthBest=length
-     val d1=hypot(x1-cx.toDouble(),y1-cy.toDouble());val d2=hypot(x2-cx.toDouble(),y2-cy.toDouble())
-     val nearX=if(d1<d2)x1 else x2;val nearY=if(d1<d2)y1 else y2
-     val farX=if(d1<d2)x2 else x1;val farY=if(d1<d2)y2 else y1
-     angle=Math.toDegrees(atan2(nearY-farY,nearX-farX))
-    }};return angle?.let{it to (lengthBest/tableW/0.35).toFloat().coerceIn(0f,1f)}
+  try{
+   Imgproc.HoughLinesP(roi,lines,1.0,Math.PI/180,32,max(18.0,tableW*.075),max(3.0,tableW*.012))
+   var bestAngle:Double?=null;var bestScore=Double.NEGATIVE_INFINITY;var bestConfidence=0f
+   for(i in 0 until lines.rows()){
+    val v=lines.get(i,0)?:continue;if(v.size<4)continue
+    val x1=v[0]+x0;val y1=v[1]+y0;val x2=v[2]+x0;val y2=v[3]+y0
+    val dx=x2-x1;val dy=y2-y1;val length=hypot(dx,dy);if(length<tableW*.075)continue
+    val d1=hypot(x1-cx,y1-cy);val d2=hypot(x2-cx,y2-cy)
+    val nearGap=min(d1,d2);val farGap=max(d1,d2)
+    if(nearGap<radius*.55||nearGap>radius*3.5||farGap<tableW*.10)continue
+    val perpendicular=abs(dx*(cy-y1)-(cx-x1)*dy)/length
+    if(perpendicular>radius*2.0)continue
+    val nearX=if(d1<d2)x1 else x2;val nearY=if(d1<d2)y1 else y2
+    val farX=if(d1<d2)x2 else x1;val farY=if(d1<d2)y2
+    val radialFit=(1.0-perpendicular/(radius*2.0)).coerceIn(0.0,1.0)
+    val gapFit=(1.0-nearGap/(radius*3.5)).coerceIn(0.0,1.0)
+    val lengthFit=(length/(tableW*.24)).coerceIn(0.0,1.0)
+    val confidence=(radialFit*gapFit*lengthFit).toFloat()
+    val score=length*radialFit*gapFit
+    if(score>bestScore){bestScore=score;bestConfidence=confidence
+     bestAngle=Math.toDegrees(atan2(nearY-farY,nearX-farX))
+    }
+   }
+   return bestAngle?.let{it to bestConfidence}
   }finally{roi.release();lines.release()}
  }
  private fun dist(a:Point,b:Point)=hypot(a.x-b.x,a.y-b.y)
