@@ -37,7 +37,7 @@ class PocketShotPlannerTest {
     @Test fun rejectsBankWhenReflectedPathMissesSelectedCushionSegment() {
         val plan = PocketShotPlanner().oneCushionBankPlan(
             PocketShotPlanner.Ball(PocketShotPlanner.Point(0.5f, 0.5f), 0.02f),
-            PocketShotPlanner.Pocket(PocketShotPlanner.Point(0.8f, 0.8f), 0.03f),
+            PocketShotPlanner.Pocket(PocketShotPlanner.Point(0.8f, 10f), 0.03f),
             PocketShotPlanner.Bounds(0f, 0f, 1f, 1f),
             PocketShotPlanner.Cushion.LEFT
         )
