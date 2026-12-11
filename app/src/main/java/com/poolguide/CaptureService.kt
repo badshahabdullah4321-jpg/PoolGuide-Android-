@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
-import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -39,6 +38,7 @@ class CaptureService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastFrameAt = 0L
+    private var startHandled = false
 
     override fun onCreate() {
         super.onCreate()
@@ -49,6 +49,7 @@ class CaptureService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (startHandled) return START_NOT_STICKY
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         @Suppress("DEPRECATION")
         val data = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -57,6 +58,7 @@ class CaptureService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        startHandled = true
         getSharedPreferences("poolguide", MODE_PRIVATE).edit()
             .putBoolean("capture_running", true)
             .putString("service_state", "Capture service started; waiting for frames.")
@@ -139,11 +141,9 @@ class CaptureService : Service() {
         val rowStride = plane.rowStride
         val width = image.width
         val height = image.height
-        val paddedWidth = width + (rowStride - pixelStride * width) / pixelStride
-        val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+        // Sample directly from the Image plane. Avoid allocating and copying a full-screen
+        // Bitmap every frame; this substantially reduces memory churn on mid-range phones.
         buffer.rewind()
-        bitmap.copyPixelsFromBuffer(buffer)
-
         val step = max(2, max(width, height) / 540)
         val gridW = (width + step - 1) / step
         val gridH = (height + step - 1) / step
@@ -154,10 +154,11 @@ class CaptureService : Service() {
             val py = min(height - 1, gy * step + step / 2)
             for (gx in 0 until gridW) {
                 val px = min(width - 1, gx * step + step / 2)
-                val color = bitmap.getPixel(px, py)
-                val r = (color shr 16) and 255
-                val g = (color shr 8) and 255
-                val b = color and 255
+                val offset = py * rowStride + px * pixelStride
+                if (offset < 0 || offset + 2 >= buffer.limit()) continue
+                val r = buffer.get(offset).toInt() and 255
+                val g = buffer.get(offset + 1).toInt() and 255
+                val b = buffer.get(offset + 2).toInt() and 255
                 val idx = gy * gridW + gx
                 green[idx] = g > r * 1.12 && g > b * 1.05 && g in 40..225
                 val brightest = max(r, max(g, b))
@@ -165,8 +166,6 @@ class CaptureService : Service() {
                 white[idx] = r >= 185 && g >= 185 && b >= 175 && brightest - darkest <= 55
             }
         }
-        bitmap.recycle()
-
         // Estimate the playable table region from the green-felt pixels.
         // Candidates outside this region are likely UI text, buttons, or other screen graphics.
         var feltMinX = gridW
