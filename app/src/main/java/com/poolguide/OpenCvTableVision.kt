@@ -41,8 +41,8 @@ class OpenCvTableVision {
     val grayPatch=gray.submat(rect);val hsvPatch=hsv.submat(rect)
     val diskMask=Mat.zeros(rect.height,rect.width,CvType.CV_8UC1)
     Imgproc.circle(diskMask,Point(x-x0,y-y0),max(1,(r*.72).toInt()),Scalar(255.0),-1)
-    val grayMean=Core.mean(grayPatch,diskMask).\`val\`[0]
-    val hsvMean=Core.mean(hsvPatch,diskMask).\`val\`
+    val grayMean=Core.mean(grayPatch,diskMask).`val`[0]
+    val hsvMean=Core.mean(hsvPatch,diskMask).`val`
     val whiteScore=CueBallClassifier.whiteScore(hsvMean[1],hsvMean[2])
     grayPatch.release();hsvPatch.release();diskMask.release()
     found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore))
@@ -132,7 +132,7 @@ class OpenCvTableVision {
     val radialFit=(1.0-perpendicular/(radius*2.0)).coerceIn(0.0,1.0)
     val gapFit=(1.0-nearGap/(radius*3.5)).coerceIn(0.0,1.0)
     val lengthFit=(length/(tableW*.24)).coerceIn(0.0,1.0)
-    val confidence=(radialFit*gapFit*lengthFit).toFloat()
+    val confidence=(0.55*lengthFit+0.25*gapFit+0.20*radialFit).toFloat().coerceIn(0f,1f)
     val score=length*radialFit*gapFit
     if(score>bestScore){bestScore=score;bestConfidence=confidence
      bestAngle=Math.toDegrees(atan2(nearY-farY,nearX-farX))
