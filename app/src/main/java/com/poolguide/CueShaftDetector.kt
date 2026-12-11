@@ -12,9 +12,9 @@ import kotlin.math.sin
  * similar, so callers must not treat it as a confirmed cue direction.
  */
 class CueShaftDetector(
-    private val directions: Int = 36,
+    private val directions: Int = 72,
     private val minRun: Int = 5,
-    private val maxRun: Int = 26
+    private val maxRun: Int = 70
 ) {
     data class Proposal(
         val buttGridX: Float,
