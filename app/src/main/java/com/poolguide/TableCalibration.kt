@@ -13,11 +13,12 @@ class TableCalibration {
 
     private var h = DoubleArray(9)
     private var sourceCorners: List<Point> = emptyList()
+    private var tableAspectRatio: Float = 2f
 
-    fun calibrate(corners: List<Point>): Boolean {
-        if (corners.size != 4 || corners.any { !it.x.isFinite() || !it.y.isFinite() }) return false
+    fun calibrate(corners: List<Point>, aspectRatio: Float = 2f): Boolean {
+        if (corners.size != 4 || !aspectRatio.isFinite() || aspectRatio !in 1.5f..2.5f || corners.any { !it.x.isFinite() || !it.y.isFinite() }) return false
         val destinations = listOf(
-            Point(0f, 0f), Point(1f, 0f), Point(1f, 1f), Point(0f, 1f)
+            Point(0f, 0f), Point(aspectRatio, 0f), Point(aspectRatio, 1f), Point(0f, 1f)
         )
         val a = Array(8) { DoubleArray(9) }
         for (i in 0 until 4) {
@@ -48,6 +49,7 @@ class TableCalibration {
             }
         }
         sourceCorners = corners.toList()
+        tableAspectRatio = aspectRatio
         h = DoubleArray(9)
         for (i in 0 until 8) h[i] = a[i][8]
         h[8] = 1.0
@@ -57,12 +59,13 @@ class TableCalibration {
     /** Inverse projective mapping from canonical table coordinates back to screen coordinates. */
     fun unmap(tablePoint: Point): Point? {
         if (sourceCorners.size != 4 || !tablePoint.x.isFinite() || !tablePoint.y.isFinite()) return null
-        val u = tablePoint.x.coerceIn(0f, 1f)
+        val u = tablePoint.x.coerceIn(0f, tableAspectRatio)
         val v = tablePoint.y.coerceIn(0f, 1f)
+        val uFraction = u / tableAspectRatio
         val tl = sourceCorners[0]; val tr = sourceCorners[1]
         val br = sourceCorners[2]; val bl = sourceCorners[3]
-        var x = (tl.x * (1f-u) + tr.x*u) * (1f-v) + (bl.x*(1f-u)+br.x*u)*v
-        var y = (tl.y * (1f-u) + tr.y*u) * (1f-v) + (bl.y*(1f-u)+br.y*u)*v
+        var x = (tl.x * (1f-uFraction) + tr.x*uFraction) * (1f-v) + (bl.x*(1f-uFraction)+br.x*uFraction)*v
+        var y = (tl.y * (1f-uFraction) + tr.y*uFraction) * (1f-v) + (bl.y*(1f-uFraction)+br.y*uFraction)*v
         val eps = 0.0001f
         repeat(10) {
             val mapped = map(Point(x,y)) ?: return null
