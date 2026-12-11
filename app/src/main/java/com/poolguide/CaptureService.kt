@@ -163,6 +163,23 @@ class CaptureService : Service() {
         }
         bitmap.recycle()
 
+        // Estimate the playable table region from the green-felt pixels.
+        // Candidates outside this region are likely UI text, buttons, or other screen graphics.
+        var feltMinX = gridW
+        var feltMaxX = -1
+        var feltMinY = gridH
+        var feltMaxY = -1
+        for (i in green.indices) {
+            if (green[i]) {
+                val x = i % gridW
+                val y = i / gridW
+                feltMinX = min(feltMinX, x)
+                feltMaxX = max(feltMaxX, x)
+                feltMinY = min(feltMinY, y)
+                feltMaxY = max(feltMaxY, y)
+            }
+        }
+        val hasFeltRegion = feltMaxX >= feltMinX && feltMaxY >= feltMinY
         val visited = BooleanArray(gridW * gridH)
         val queue = ArrayDeque<Int>()
         val candidates = ArrayList<Pair<Float, Float>>()
@@ -205,7 +222,14 @@ class CaptureService : Service() {
             val boxW = maxX - minX + 1
             val boxH = maxY - minY + 1
             val ratio = boxW.toFloat() / boxH.toFloat()
-            if (count !in 2..48 || boxW !in 2..13 || boxH !in 2..13 || ratio !in 0.55f..1.8f) continue
+            val fillRatio = count.toFloat() / (boxW * boxH).toFloat()
+            if (count !in 2..48 || boxW !in 2..13 || boxH !in 2..13 ||
+                ratio !in 0.55f..1.8f || fillRatio < 0.12f) continue
+
+            val gridCenterX = sumX.toFloat() / count
+            val gridCenterY = sumY.toFloat() / count
+            if (hasFeltRegion && (gridCenterX < feltMinX - 2 || gridCenterX > feltMaxX + 2 ||
+                gridCenterY < feltMinY - 2 || gridCenterY > feltMaxY + 2)) continue
 
             var nearbyGreen = 0
             var nearbyTotal = 0
