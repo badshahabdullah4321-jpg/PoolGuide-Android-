@@ -13,8 +13,8 @@ import android.view.WindowManager
 import kotlin.math.min
 
 /**
- * Optional, non-interactive transparent cue-direction overlay.
- * It only draws the experimental cue ray supplied by the live detector.
+ * Optional, non-interactive transparent live-shot overlay.
+ * Draws a confidence-gated cue ray and calculated collision/pocket segments.
  */
 class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnSharedPreferenceChangeListener {
     private var windowManager: WindowManager? = null
