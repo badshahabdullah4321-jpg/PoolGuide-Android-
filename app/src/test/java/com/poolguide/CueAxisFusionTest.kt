@@ -15,6 +15,10 @@ class CueAxisFusionTest {
         assertNull(CueAxisFusion.combine(12f, .95f, 75f, .9f))
     }
 
+    @Test fun rejectsWeakIndependentSignal() {
+        assertNull(CueAxisFusion.combine(12f, .9f, 13f, .4f))
+    }
+
     @Test fun rejectsMissingIndependentSignal() {
         assertNull(CueAxisFusion.combine(12f, .95f, null, 0f))
     }

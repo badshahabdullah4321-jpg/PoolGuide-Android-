@@ -20,9 +20,9 @@ class OpenCvTableVision {
  }
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   if(w<64||h<64||bytes.size!=w*h*4)return null
-  val src=Mat(h,w,CvType.CV_8UC4);val gray=Mat();val hsv=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
+  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
   try {
-   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.cvtColor(src,hsv,Imgproc.COLOR_RGBA2HSV)
+   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.cvtColor(src,rgb,Imgproc.COLOR_RGBA2RGB);Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
    Imgproc.GaussianBlur(gray,blur,Size(5.0,5.0),1.2);Imgproc.Canny(blur,edges,45.0,130.0);edges.copyTo(input)
    val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE)
    val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null)return null
@@ -101,7 +101,7 @@ class OpenCvTableVision {
    val line=cue?.let{cueLine(edges,it.center,it.radius*w,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
-  }finally{src.release();gray.release();hsv.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
+  }finally{src.release();rgb.release();gray.release();hsv.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
  }
  private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)

@@ -18,7 +18,7 @@ object CueAxisFusion {
         if (edgeAngleDegrees == null || shaftAngleDegrees == null ||
             !edgeAngleDegrees.isFinite() || !shaftAngleDegrees.isFinite() ||
             !edgeConfidence.isFinite() || !shaftConfidence.isFinite() ||
-            edgeConfidence !in 0f..1f || shaftConfidence !in 0f..1f) return null
+            edgeConfidence !in 0f..1f || shaftConfidence !in 0f..1f || edgeConfidence < 0.55f || shaftConfidence < 0.55f) return null
 
         val edge = normalize(edgeAngleDegrees)
         val shaft = normalize(shaftAngleDegrees)
