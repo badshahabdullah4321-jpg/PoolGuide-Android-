@@ -19,6 +19,7 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import java.util.ArrayDeque
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 import kotlin.math.min
@@ -80,7 +81,7 @@ class CaptureService : Service() {
                 try {
                     image = source.acquireLatestImage()
                     if (image != null) {
-                        val result = detectCandidates(image!!)
+                        val result = detectWhiteBallCandidates(image!!)
                         getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("last_result", result).apply()
                     }
                 } catch (e: Exception) {
@@ -112,7 +113,9 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun detectCandidates(image: Image): String {
+    // Finds compact, near-circular bright-neutral regions that sit on green felt.
+    // These are white-ball candidates, not yet a guaranteed cue-ball identity.
+    private fun detectWhiteBallCandidates(image: Image): String {
         val plane = image.planes[0]
         val buffer = plane.buffer
         val pixelStride = plane.pixelStride
@@ -121,30 +124,104 @@ class CaptureService : Service() {
         val height = image.height
         val paddedWidth = width + (rowStride - pixelStride * width) / pixelStride
         val bitmap = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+        buffer.rewind()
         bitmap.copyPixelsFromBuffer(buffer)
-        val step = max(3, max(width, height) / 320)
-        var green = 0
-        var pale = 0
-        var samples = 0
-        var y = 0
-        while (y < height) {
-            var x = 0
-            while (x < width) {
-                val c = bitmap.getPixel(x, y)
-                val r = (c shr 16) and 255
-                val g = (c shr 8) and 255
-                val b = c and 255
-                if (g > r * 1.12 && g > b * 1.05 && g in 45..220) green++
-                if (r > 205 && g > 205 && b > 195 && max(r, max(g, b)) - min(r, min(g, b)) < 45) pale++
-                samples++
-                x += step
+
+        val step = max(2, max(width, height) / 540)
+        val gridW = (width + step - 1) / step
+        val gridH = (height + step - 1) / step
+        val white = BooleanArray(gridW * gridH)
+        val green = BooleanArray(gridW * gridH)
+
+        for (gy in 0 until gridH) {
+            val py = min(height - 1, gy * step + step / 2)
+            for (gx in 0 until gridW) {
+                val px = min(width - 1, gx * step + step / 2)
+                val color = bitmap.getPixel(px, py)
+                val r = (color shr 16) and 255
+                val g = (color shr 8) and 255
+                val b = color and 255
+                val idx = gy * gridW + gx
+                green[idx] = g > r * 1.12 && g > b * 1.05 && g in 40..225
+                val brightest = max(r, max(g, b))
+                val darkest = min(r, min(g, b))
+                white[idx] = r >= 185 && g >= 185 && b >= 175 && brightest - darkest <= 55
             }
-            y += step
         }
         bitmap.recycle()
-        val greenRatio = if (samples == 0) 0.0 else green.toDouble() / samples
-        val paleRatio = if (samples == 0) 0.0 else pale.toDouble() / samples
-        return "Frame ${width}x${height} | green ${(greenRatio * 100).toInt()}% | bright neutral ${(paleRatio * 100).toInt()}% (candidate signal only; not ball identification)"
+
+        val visited = BooleanArray(gridW * gridH)
+        val queue = ArrayDeque<Int>()
+        val candidates = ArrayList<Pair<Float, Float>>()
+        for (start in white.indices) {
+            if (!white[start] || visited[start]) continue
+            visited[start] = true
+            queue.clear()
+            queue.add(start)
+            var count = 0
+            var minX = gridW
+            var maxX = 0
+            var minY = gridH
+            var maxY = 0
+            var sumX = 0
+            var sumY = 0
+            while (queue.isNotEmpty()) {
+                val idx = queue.removeFirst()
+                val x = idx % gridW
+                val y = idx / gridW
+                count++
+                sumX += x
+                sumY += y
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+                minY = min(minY, y)
+                maxY = max(maxY, y)
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx in 0 until gridW && ny in 0 until gridH) {
+                        val ni = ny * gridW + nx
+                        if (white[ni] && !visited[ni]) {
+                            visited[ni] = true
+                            queue.add(ni)
+                        }
+                    }
+                }
+            }
+            val boxW = maxX - minX + 1
+            val boxH = maxY - minY + 1
+            val ratio = boxW.toFloat() / boxH.toFloat()
+            if (count !in 2..48 || boxW !in 2..13 || boxH !in 2..13 || ratio !in 0.55f..1.8f) continue
+
+            var nearbyGreen = 0
+            var nearbyTotal = 0
+            for (y in max(0, minY - 2)..min(gridH - 1, maxY + 2)) {
+                for (x in max(0, minX - 2)..min(gridW - 1, maxX + 2)) {
+                    val idx = y * gridW + x
+                    if (x < minX || x > maxX || y < minY || y > maxY) {
+                        nearbyTotal++
+                        if (green[idx]) nearbyGreen++
+                    }
+                }
+            }
+            val feltRatio = if (nearbyTotal == 0) 0f else nearbyGreen.toFloat() / nearbyTotal
+            if (feltRatio < 0.16f) continue
+
+            val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
+            val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
+            candidates.add(centerX to centerY)
+        }
+
+        val sorted = candidates.sortedBy { it.second }.take(12)
+        val positions = sorted.mapIndexed { index, p ->
+            "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
+        }
+        return if (positions.isEmpty()) {
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
+        } else {
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nCandidates are not yet confirmed as the cue ball."
+        }
     }
 
     private fun createNotificationChannel() {
