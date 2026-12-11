@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
@@ -15,6 +16,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private lateinit var status: TextView
     private lateinit var prefs: SharedPreferences
     private val requestCapture = 701
+    private val requestOverlay = 702
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +46,28 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 startActivity(intent)
             }
         }
+        val showOverlay = Button(this).apply {
+            text = "Show cue guideline overlay"
+            setOnClickListener {
+                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this@MainActivity)) {
+                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                        data = Uri.parse("package:$packageName")
+                    }
+                    startActivityForResult(intent, requestOverlay)
+                } else {
+                    startService(Intent(this@MainActivity, GuidelineOverlayService::class.java))
+                    prefs.edit().putBoolean("overlay_requested", true).apply()
+                    status.text = "Cue-direction overlay enabled. It will appear only when a stable experimental cue line is detected."
+                }
+            }
+        }
+        val hideOverlay = Button(this).apply {
+            text = "Hide cue guideline overlay"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, GuidelineOverlayService::class.java))
+                prefs.edit().putBoolean("overlay_requested", false).putBoolean("overlay_valid", false).apply()
+            }
+        }
         val stop = Button(this).apply {
             text = "Stop detection"
             setOnClickListener {
@@ -57,6 +81,8 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }
         layout.addView(status)
         layout.addView(start)
+        layout.addView(showOverlay)
+        layout.addView(hideOverlay)
         layout.addView(stop)
         layout.addView(backgroundHelp)
         setContentView(layout)
@@ -100,6 +126,14 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             status.text = "Screen permission granted. Waiting for first captured frame…"
         } else if (requestCode == requestCapture) {
             status.text = "Screen capture permission was not granted."
+        } else if (requestCode == requestOverlay) {
+            if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+                startService(Intent(this, GuidelineOverlayService::class.java))
+                prefs.edit().putBoolean("overlay_requested", true).apply()
+                status.text = "Cue-direction overlay enabled. It will appear only when a stable experimental cue line is detected."
+            } else {
+                status.text = "Overlay permission was not granted. Live detection can still run without the overlay."
+            }
         }
     }
 }
