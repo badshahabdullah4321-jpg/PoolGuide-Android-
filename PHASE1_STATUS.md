@@ -9,7 +9,10 @@
 - [x] Candidate scan observed on-device: earlier tests reported 2 and 4 candidates; latest test reports 1 candidate at x=78%, y=52%.
 - [x] Added green-felt table-region bounds and compact-component filtering in the detector (commit 84777879451eeaec62d83fe49940ded68a11c9a5).
 - [ ] Verify whether the reported x=78%, y=52% point coincides with the actual cue ball on screen.
-- [ ] Confirm cue-ball identity reliably across multiple table positions and reduce false positives.\n- [x] Improved foreground notification persistence (`ongoing`) and kept service alive when the app task is dismissed.\n- [x] Added an in-app shortcut to Android app/battery settings for setting PoolGuide battery use to Unrestricted.\n- [ ] Verify multi-game stability on Nubia Focus 2; Android may still stop MediaProjection and requires fresh user approval to resume.
+- [ ] Confirm cue-ball identity reliably across multiple table positions and reduce false positives.
+- [x] Improved foreground notification persistence (`ongoing`) and kept service alive when the app task is dismissed.\n- [x] Added an in-app shortcut to Android app/battery settings for setting PoolGuide battery use to Unrestricted.\n- [x] Replaced per-frame full-screen Bitmap allocation with direct Image-plane sampling to reduce memory churn.
+- [x] Main screen now displays live service RUNNING/STOPPED state and the service status message.
+- [ ] Verify multi-game stability on Nubia Focus 2; Android may still stop MediaProjection and requires fresh user approval to resume.
 
 ## Phase 2 — cue direction tracking
 - [x] Added initial direction geometry and temporal smoothing core in `CueDirectionTracker.kt` (commit e3767520eff1a2cadf9ae9c035112bf439afb98a).
