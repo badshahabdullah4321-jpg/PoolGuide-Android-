@@ -28,5 +28,12 @@
 - [ ] Connect detected ball centers and tracked cue direction to the geometry engine.
 - [ ] Validate path predictions against actual gameplay and tune table/ball geometry.
 
+## Phase 4 — transparent guideline overlay (initial implementation)
+- [x] Add an optional Android application-overlay service with non-touchable transparent drawing.
+- [x] Add user controls to grant overlay permission, show the cue-direction guide, and hide it.
+- [x] Connect stable experimental cue-direction output to the overlay's cue marker and forward ray.
+- [ ] Verify overlay alignment, permissions and draw-over-game behavior on the user's Nubia device.
+- [ ] Extend the overlay from a cue-direction ray to object-ball collision and pocket-path guides after reliable ball/table detection is connected.
+
 ## Completion rules
-Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 now includes initial collision, direct-pocket and one-cushion bank geometry with synthetic unit tests; it is not yet connected to live detections, an in-app visual guideline overlay, or a complete spin/friction simulation. The app does not control gameplay.
+Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 now includes initial collision, direct-pocket, one-cushion and ordered multi-cushion bank geometry with synthetic unit tests. Phase 4 has an initial cue-direction overlay, but Phase 3 is not yet connected to reliable object-ball/table detections, and full pocket/collision paths are not yet drawn. No complete spin/friction simulation is implemented. The app does not control gameplay.
