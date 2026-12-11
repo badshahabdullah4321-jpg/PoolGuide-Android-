@@ -21,8 +21,10 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
-      - name: Verify APK
-        run: test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Verify APK and overlay service registration
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          grep -q 'android:name=".GuidelineOverlayService"' app/src/main/AndroidManifest.xml
       - uses: actions/upload-artifact@v4
         with:
           name: PoolGuide-debug-apk
