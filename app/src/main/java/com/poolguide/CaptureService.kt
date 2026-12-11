@@ -212,7 +212,7 @@ class CaptureService : Service() {
                 cvResult.balls.map { LiveShotEngine.ScreenBall(it.center.x, it.center.y, it.radius, it.brightness) },
                 cueIndex,
                 cvResult.pockets.map { TableCalibration.Point(it.x, it.y) },
-                stableCvCueLine.angleDegrees, gridW, gridH
+                stableCvCueLine.angleDegrees, gridW, gridH, cvResult.pocketConfidence
             )
         } else null
         val overlaySegments = liveShot?.segments?.joinToString(";") {
