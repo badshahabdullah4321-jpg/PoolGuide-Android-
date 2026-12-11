@@ -53,3 +53,11 @@
 
 ## Completion rules
 Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 now includes initial collision, direct-pocket, one-cushion and ordered multi-cushion bank geometry with synthetic unit tests. Phase 4 has an initial cue-direction overlay, but Phase 3 is not yet connected to reliable object-ball/table detections, and full pocket/collision paths are not yet drawn. No complete spin/friction simulation is implemented. The app does not control gameplay.
+
+
+## Candidate false-positive correction (2026-12-11)
+- Latest Nubia landscape report showed the highest-ranked candidate at x=90%, y=5%, with most other candidates at y=8–10%; these are consistent with HUD/status-bar regions, not confirmed table balls.
+- [x] Add a conservative central gameplay-band gate (x 3–97%, y 14–90%) before candidate ranking to suppress obvious screen-edge HUD candidates.
+- [x] Add unit tests for top/bottom HUD rejection, central-band acceptance, edge rejection and non-finite coordinates.
+- [ ] This gate is only a screen-space heuristic, not true table/rail localization. It may reject a ball if the game layout places the table outside this band.
+- [ ] Actual table quadrilateral/bed detection remains the required next step; no cue-ball identity is claimed.
