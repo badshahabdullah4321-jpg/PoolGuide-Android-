@@ -41,6 +41,8 @@ class CaptureService : Service() {
     private var startHandled = false
     private val cueShaftDetector = CueShaftDetector()
     private val cueDirectionTracker = CueDirectionTracker()
+    private var lastCueAngle: Float? = null
+    private var stableCueFrames = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -299,11 +301,27 @@ class CaptureService : Service() {
                 (proposal.buttGridY * step / width).coerceIn(0f, 1f)
             )
             val estimate = cueDirectionTracker.update(ballPoint, butt)
-            if (estimate != null) {
-                directionLine = "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; candidate-based, not confirmed)"
+            if (estimate != null && proposal.confidence >= 0.48f) {
+                val previousAngle = lastCueAngle
+                val delta = if (previousAngle == null) 180f else
+                    kotlin.math.abs(((estimate.angleDegrees - previousAngle + 540f) % 360f) - 180f)
+                stableCueFrames = if (previousAngle != null && delta <= 18f) stableCueFrames + 1 else 1
+                lastCueAngle = estimate.angleDegrees
+                directionLine = if (stableCueFrames >= 3) {
+                    "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; stable 3+ frames, candidate-based, not confirmed)"
+                } else {
+                    "Cue-shaft proposal stabilizing: ${stableCueFrames}/3 consistent frames (score ${(proposal.confidence * 100).toInt()}%)."
+                }
+            } else {
+                cueDirectionTracker.reset()
+                lastCueAngle = null
+                stableCueFrames = 0
+                directionLine = "Cue-shaft proposal too weak; waiting for a clearer line."
             }
         } else {
             cueDirectionTracker.reset()
+            lastCueAngle = null
+            stableCueFrames = 0
         }
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
