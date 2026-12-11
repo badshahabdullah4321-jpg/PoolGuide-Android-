@@ -10,6 +10,14 @@ class OpenCvTableVision {
  data class P(val x:Float,val y:Float)
  data class Ball(val center:P,val radius:Float,val brightness:Double)
  data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?)
+ fun containsNormalized(corners:List<P>,x:Float,y:Float):Boolean {
+  if(corners.size!=4||!x.isFinite()||!y.isFinite())return false
+  var inside=false;var j=corners.size-1
+  for(i in corners.indices){val a=corners[i];val b=corners[j]
+   if((a.y>y)!=(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y+1e-9f)+a.x)inside=!inside
+   j=i
+  };return inside
+ }
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   if(w<64||h<64||bytes.size!=w*h*4)return null
   val src=Mat(h,w,CvType.CV_8UC4);val gray=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
