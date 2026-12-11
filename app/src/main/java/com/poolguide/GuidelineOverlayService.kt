@@ -92,9 +92,14 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
             val startY = y * height
             val magnitude = kotlin.math.sqrt(dx * dx + dy * dy)
             if (magnitude < 0.001f) return
-            // Tracker Y is scaled by screen width to preserve angles on portrait screens.
-            val unitX = dx / magnitude
-            val unitY = dy / magnitude
+            // CaptureService expresses both direction components in a common
+            // screen-width coordinate system so angles are not distorted by aspect
+            // ratio. Convert Y back to physical screen pixels before drawing.
+            val pixelDy = dy * width.toFloat() / height.toFloat()
+            val pixelMagnitude = kotlin.math.sqrt(dx * dx + pixelDy * pixelDy)
+            if (pixelMagnitude < 0.001f) return
+            val unitX = dx / pixelMagnitude
+            val unitY = pixelDy / pixelMagnitude
             val length = min(width.toFloat(), height.toFloat()) * 0.48f
             val endX = (startX + unitX * length).coerceIn(0f, width.toFloat())
             val endY = (startY + unitY * length).coerceIn(0f, height.toFloat())
