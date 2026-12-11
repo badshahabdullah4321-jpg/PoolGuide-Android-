@@ -209,7 +209,7 @@ class CaptureService : Service() {
         val cvSummary = when {
             cvResult == null -> "OpenCV table: not confidently localized; legacy scan only."
             else -> "OpenCV table: 4-corner candidate; object-ball circles: " + cvResult.balls.size +
-                "; pocket points: 6 estimated from rails (not independently confirmed)." +
+                "; pocket dark-region evidence: " + cvResult.pocketConfidence.count { it >= 0.30f } + "/6 (positions estimated from rail geometry)." +
                 (cvResult.cueBall?.let { " Brightest ball candidate: x=" + (it.center.x*100).toInt() + "%, y=" + (it.center.y*100).toInt() + "%." } ?: " Cue-ball circle not confirmed.") +
                 (stableCvCueLine?.let { " Cue-axis temporal lock: " + it.frames + " frames at " + it.angleDegrees.toInt() + "°." } ?: " Cue-axis: waiting for 3 consistent frames.") +
                 (liveShot?.let { " Live geometry: " + it.event + "; target=" + (it.targetBall ?: "none") + "; pocket=" + (it.pocket ?: "none") + "." } ?: " Live shot geometry: waiting for a stable cue-axis and table detection.")
