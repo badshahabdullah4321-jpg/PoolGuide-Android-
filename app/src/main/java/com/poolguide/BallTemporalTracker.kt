@@ -34,7 +34,9 @@ class BallTemporalTracker(
         val usedDetections = HashSet<Int>()
         val usedTracks = HashSet<Int>()
         for (match in matches.sortedBy { it.cost }) {
-            if (!usedDetections.add(match.detection) || !usedTracks.add(match.track)) continue
+            if (match.detection in usedDetections || match.track in usedTracks) continue
+            usedDetections.add(match.detection)
+            usedTracks.add(match.track)
             val current = detections[match.detection]
             val track = tracks[match.track]
             val old = track.ball
