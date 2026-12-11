@@ -48,7 +48,11 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
             text = "Stop detection"
             setOnClickListener {
                 stopService(Intent(this@MainActivity, CaptureService::class.java))
-                status.text = "Detection stopped."
+                prefs.edit().putBoolean("capture_running", false)
+                    .putString("service_state", "Detection stopped by user.")
+                    .putString("last_result", "Detection stopped by user. Tap Start live detection to resume.")
+                    .apply()
+                showLatestResult()
             }
         }
         layout.addView(status)
@@ -71,13 +75,16 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == "last_result") showLatestResult()
+        if (key == "last_result" || key == "capture_running" || key == "service_state") showLatestResult()
     }
 
     private fun showLatestResult() {
         val result = prefs.getString("last_result", null)
         if (!result.isNullOrBlank()) {
-            status.text = "PoolGuide live status\n\n$result\n\nWhite-ball candidate scan is active. Candidate positions are approximate; cue-ball identity is not confirmed yet."
+            val running = prefs.getBoolean("capture_running", false)
+            val state = prefs.getString("service_state", "Waiting to start detection.")
+            val runLabel = if (running) "RUNNING" else "STOPPED / WAITING"
+            status.text = "PoolGuide live status\n$runLabel\n$state\n\n$result\n\nCandidate positions are approximate; cue-ball identity is not confirmed yet."
         }
     }
 
