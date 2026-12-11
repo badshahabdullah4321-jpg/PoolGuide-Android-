@@ -34,6 +34,32 @@ class PocketShotPlannerTest {
         assertTrue(plan.cushionContact.y in 0f..1f)
     }
 
+    @Test fun plansOrderedTwoCushionBankPath() {
+        val plan = PocketShotPlanner().multiCushionPlan(
+            PocketShotPlanner.Point(0.5f, 0.5f),
+            PocketShotPlanner.Pocket(PocketShotPlanner.Point(0.2f, 0.2f), 0.03f),
+            PocketShotPlanner.Bounds(0f, 0f, 1f, 1f),
+            0.02f,
+            listOf(PocketShotPlanner.Cushion.RIGHT, PocketShotPlanner.Cushion.TOP)
+        )
+        assertNotNull(plan)
+        assertEquals(3, plan!!.segments.size)
+        assertEquals(0.98f, plan.segments[0].end.x, 0.001f)
+        assertEquals(0.02f, plan.segments[1].end.y, 0.001f)
+        assertEquals(0.2f, plan.segments.last().end.x, 0.001f)
+    }
+
+    @Test fun rejectsImpossibleOrderedCushionPath() {
+        val plan = PocketShotPlanner().multiCushionPlan(
+            PocketShotPlanner.Point(0.5f, 0.5f),
+            PocketShotPlanner.Pocket(PocketShotPlanner.Point(0.2f, 0.2f), 0.03f),
+            PocketShotPlanner.Bounds(0f, 0f, 1f, 1f),
+            0.02f,
+            listOf(PocketShotPlanner.Cushion.LEFT, PocketShotPlanner.Cushion.BOTTOM)
+        )
+        assertNull(plan)
+    }
+
     @Test fun rejectsBankWhenReflectedPathMissesSelectedCushionSegment() {
         val plan = PocketShotPlanner().oneCushionBankPlan(
             PocketShotPlanner.Ball(PocketShotPlanner.Point(0.5f, 0.5f), 0.02f),
