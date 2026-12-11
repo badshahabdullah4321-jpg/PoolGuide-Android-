@@ -42,6 +42,24 @@ class TableCalibrationTest {
         }
     }
 
+    @Test fun inverseMappingReturnsPerspectiveScreenPoint() {
+        val corners = listOf(
+            TableCalibration.Point(0.2f, 0.1f),
+            TableCalibration.Point(0.8f, 0.2f),
+            TableCalibration.Point(0.9f, 0.9f),
+            TableCalibration.Point(0.1f, 0.8f)
+        )
+        val calibration = TableCalibration()
+        assertTrue(calibration.calibrate(corners))
+        val screen = TableCalibration.Point(0.43f, 0.56f)
+        val table = calibration.map(screen)
+        assertNotNull(table)
+        val restored = calibration.unmap(table!!)
+        assertNotNull(restored)
+        assertEquals(screen.x, restored!!.x, 0.001f)
+        assertEquals(screen.y, restored.y, 0.001f)
+    }
+
     @Test fun rejectsDegenerateCorners() {
         val calibration = TableCalibration()
         assertFalse(calibration.calibrate(List(4) { TableCalibration.Point(0.5f, 0.5f) }))
