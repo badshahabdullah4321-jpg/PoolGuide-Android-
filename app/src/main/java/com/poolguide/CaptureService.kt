@@ -314,20 +314,30 @@ class CaptureService : Service() {
                 stableCueFrames = if (previousAngle != null && delta <= 18f) stableCueFrames + 1 else 1
                 lastCueAngle = estimate.angleDegrees
                 directionLine = if (stableCueFrames >= 3) {
+                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                        .putBoolean("overlay_valid", true)
+                        .putFloat("overlay_x", ball.first)
+                        .putFloat("overlay_y", ball.second)
+                        .putFloat("overlay_dx", estimate.directionX)
+                        .putFloat("overlay_dy", estimate.directionY)
+                        .apply()
                     "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; stable 3+ frames, candidate-based, not confirmed)"
                 } else {
+                    getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
                     "Cue-shaft proposal stabilizing: ${stableCueFrames}/3 consistent frames (score ${(proposal.confidence * 100).toInt()}%)."
                 }
             } else {
                 cueDirectionTracker.reset()
                 lastCueAngle = null
                 stableCueFrames = 0
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
                 directionLine = "Cue-shaft proposal too weak; waiting for a clearer line."
             }
         } else {
             cueDirectionTracker.reset()
             lastCueAngle = null
             stableCueFrames = 0
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
         }
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
@@ -363,6 +373,7 @@ class CaptureService : Service() {
     override fun onDestroy() {
         getSharedPreferences("poolguide", MODE_PRIVATE).edit()
             .putBoolean("capture_running", false)
+            .putBoolean("overlay_valid", false)
             .putString("service_state", "Capture service stopped. Start detection again and approve screen capture.")
             .apply()
         virtualDisplay?.release()
