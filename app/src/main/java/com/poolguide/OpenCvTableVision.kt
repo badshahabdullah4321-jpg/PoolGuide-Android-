@@ -45,13 +45,31 @@ class OpenCvTableVision {
    val cue=balls.filter{it.brightness>=170.0}.maxByOrNull{it.brightness}
    fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
    val pocketLocations=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3])
-   val pocketConfidence=pocketLocations.map { point ->
-    val pr=max(3,(minR*1.5).toInt());val px=(point.x-pr).toInt().coerceIn(0,w-1);val py=(point.y-pr).toInt().coerceIn(0,h-1)
-    val pw=min(w-px,pr*2+1);val ph=min(h-py,pr*2+1)
-    val patch=gray.submat(Rect(px,py,pw,ph));val mean=Core.mean(patch).\`val\`[0];patch.release()
-    ((115.0-mean)/115.0).toFloat().coerceIn(0f,1f)
+   val pocketDetections=pocketLocations.map { expected ->
+    val pr=max(4,(minR*2.2).toInt())
+    var total=0;var dark=0;var weightSum=0.0;var weightedX=0.0;var weightedY=0.0
+    for(py in max(0,(expected.y-pr).toInt())..min(h-1,(expected.y+pr).toInt())){
+     for(px in max(0,(expected.x-pr).toInt())..min(w-1,(expected.x+pr).toInt())){
+      val ox=px-expected.x;val oy=py-expected.y
+      if(ox*ox+oy*oy>pr*pr)continue
+      val value=gray.get(py,px)?.getOrNull(0)?:continue
+      total++
+      if(value<75.0){
+       dark++;val weight=(75.0-value)/75.0
+       weightSum+=weight;weightedX+=px*weight;weightedY+=py*weight
+      }
+     }
+    }
+    val confidence=if(total>0)(dark.toFloat()/total).coerceIn(0f,1f) else 0f
+    val localized=if(dark>=4&&weightSum>0.0){
+     val cx=(weightedX/weightSum).coerceIn(expected.x-pr*0.7,expected.x+pr*0.7)
+     val cy=(weightedY/weightSum).coerceIn(expected.y-pr*0.7,expected.y+pr*0.7)
+     Point(cx,cy)
+    }else expected
+    localized to confidence
    }
-   val pockets=pocketLocations.map{P((it.x/w).toFloat(),(it.y/h).toFloat())}
+   val pockets=pocketDetections.map{P((it.first.x/w).toFloat(),(it.first.y/h).toFloat())}
+   val pocketConfidence=pocketDetections.map{it.second}
    val line=cue?.let{cueLine(edges,it.center,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
