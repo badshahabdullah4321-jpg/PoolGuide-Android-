@@ -3,6 +3,8 @@ package com.poolguide
 import android.app.Activity
 import android.content.Intent
 import android.content.SharedPreferences
+import android.net.Uri
+import android.provider.Settings
 import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.widget.Button
@@ -33,6 +35,15 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
             }
         }
+        val backgroundHelp = Button(this).apply {
+            text = "Background / battery settings"
+            setOnClickListener {
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            }
+        }
         val stop = Button(this).apply {
             text = "Stop detection"
             setOnClickListener {
@@ -43,6 +54,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         layout.addView(status)
         layout.addView(start)
         layout.addView(stop)
+        layout.addView(backgroundHelp)
         setContentView(layout)
         showLatestResult()
     }
