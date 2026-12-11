@@ -93,13 +93,15 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
             val magnitude = kotlin.math.sqrt(dx * dx + dy * dy)
             if (magnitude < 0.001f) return
             // CaptureService expresses both direction components in a common
-            // screen-width coordinate system so angles are not distorted by aspect
-            // ratio. Convert Y back to physical screen pixels before drawing.
-            val pixelDy = dy * width.toFloat() / height.toFloat()
-            val pixelMagnitude = kotlin.math.sqrt(dx * dx + pixelDy * pixelDy)
+            // screen-width coordinate system. Convert to physical pixels before
+            // drawing so landscape and portrait overlays preserve the true angle.
+            val pixelVector = OverlayCoordinateMapper.toScreenPixels(dx, dy, width, height) ?: return
+            val pixelMagnitude = kotlin.math.sqrt(
+                pixelVector.x * pixelVector.x + pixelVector.y * pixelVector.y
+            )
             if (pixelMagnitude < 0.001f) return
-            val unitX = dx / pixelMagnitude
-            val unitY = pixelDy / pixelMagnitude
+            val unitX = pixelVector.x / pixelMagnitude
+            val unitY = pixelVector.y / pixelMagnitude
             val length = min(width.toFloat(), height.toFloat()) * 0.48f
             val endX = (startX + unitX * length).coerceIn(0f, width.toFloat())
             val endY = (startY + unitY * length).coerceIn(0f, height.toFloat())
