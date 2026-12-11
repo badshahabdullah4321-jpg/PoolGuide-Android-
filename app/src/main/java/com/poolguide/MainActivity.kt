@@ -65,7 +65,7 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     private fun showLatestResult() {
         val result = prefs.getString("last_result", null)
         if (!result.isNullOrBlank()) {
-            status.text = "PoolGuide live status\n\n$result\n\nNote: this is an early screen-signal test, not yet cue-ball recognition."
+            status.text = "PoolGuide live status\n\n$result\n\nWhite-ball candidate scan is active. Candidate positions are approximate; cue-ball identity is not confirmed yet."
         }
     }
 
