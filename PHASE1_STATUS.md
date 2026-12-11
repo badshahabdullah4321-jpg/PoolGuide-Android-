@@ -6,7 +6,8 @@
 - [x] Android project skeleton and MediaProjection live capture.
 - [x] Debug APK build and real-device launch passed (latest build workflow run 48867127124).
 - [x] Latest APK installed and run on the device; screen capture reports `Live frame OK`.
-- [x] Candidate scan observed on-device: earlier tests reported 2 and 4 candidates; latest user-reported test reports 1 candidate at x=27%, y=49%.
+- [x] Candidate scan observed on-device: latest combined Build #34 test reported 4 raw components in two close pairs (x=42–43%, y=51% and y=76%); best heuristic score was 87% at x=42%, y=76%, but cue-ball identity remains unconfirmed.
+- [ ] Verify whether the best candidate corresponds to the actual cue ball; current on-device report does not establish identity.
 - [x] Added green-felt table-region bounds and compact-component filtering in the detector (commit 84777879451eeaec62d83fe49940ded68a11c9a5).
 - [ ] Verify whether the reported x=78%, y=52% point coincides with the actual cue ball on screen.
 - [ ] Confirm cue-ball identity reliably across multiple table positions and reduce false positives.
@@ -24,6 +25,6 @@
 
 ## Scope and completion rules
 
-Phase 1 live capture and candidate scanning have passed real-device smoke tests, but long-session/background stability still requires a new on-device test. The latest detector returns one candidate, but its correspondence to the actual cue ball has not yet been verified; therefore Phase 1 is not fully complete. Phase 2 has an expanded experimental shaft-line proposal detector, portrait-correct angle geometry, temporal smoothing, and automated unit tests. Real-game cue-shaft recognition and direction accuracy remain unverified on the device. Cue-ball identity is still unresolved, so any direction estimate is only candidate-based.
+Phase 1 live capture and candidate scanning have passed real-device smoke tests, but long-session/background stability still requires a new on-device test. The latest Build #34 device report returned four raw components, including two close pairs; a de-duplication improvement is now committed, but its effect must be checked on a subsequent build. The correspondence to the actual cue ball has not yet been verified; therefore Phase 1 is not fully complete. Phase 2 has an expanded experimental shaft-line proposal detector, portrait-correct angle geometry, temporal smoothing, and automated unit tests. Real-game cue-shaft recognition and direction accuracy remain unverified on the device. Cue-ball identity is still unresolved, so any direction estimate is only candidate-based.
 
 The app does not yet calculate collision paths, draw a guideline overlay, or control gameplay. Do not describe those capabilities as complete.
