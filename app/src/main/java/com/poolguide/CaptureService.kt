@@ -185,11 +185,18 @@ class CaptureService : Service() {
             }
         }
         val cvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
+        val stableCvCueLine = if (cvResult?.cueLineAngle != null) {
+            cueLineTemporalTracker.update(cvResult.cueLineAngle.toFloat(), cvResult.cueLineConfidence)
+        } else {
+            cueLineTemporalTracker.reset()
+            null
+        }
         val cvSummary = when {
             cvResult == null -> "OpenCV table: not confidently localized; legacy scan only."
             else -> "OpenCV table: 4-corner candidate; object-ball circles: \${cvResult.balls.size}; " +
                 "pocket points: 6 estimated from rails (not independently confirmed)." +
-                (cvResult.cueBall?.let { " Brightest ball candidate: x=\${(it.center.x*100).toInt()}%, y=\${(it.center.y*100).toInt()}%." } ?: " Cue-ball circle not confirmed.")
+                (cvResult.cueBall?.let { " Brightest ball candidate: x=\${(it.center.x*100).toInt()}%, y=\${(it.center.y*100).toInt()}%." } ?: " Cue-ball circle not confirmed.") +
+                (stableCvCueLine?.let { " Cue-axis temporal lock: \${it.frames} frames at \${it.angleDegrees.toInt()}°." } ?: " Cue-axis: waiting for 3 consistent frames.")
         }
         // Do not assume a green table: candidate filtering below uses ball geometry
         // and solid-white coverage, regardless of the felt/table theme.
