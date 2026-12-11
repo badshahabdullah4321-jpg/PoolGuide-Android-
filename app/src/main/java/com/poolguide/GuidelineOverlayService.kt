@@ -47,7 +47,7 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
 
     override fun onSharedPreferenceChanged(sharedPreferences: android.content.SharedPreferences?, key: String?) {
         if (key == "overlay_valid" || key == "overlay_x" || key == "overlay_y" ||
-            key == "overlay_dx" || key == "overlay_dy") refreshOverlay()
+            key == "overlay_dx" || key == "overlay_dy" || key == "overlay_segments") refreshOverlay()
     }
 
     private fun refreshOverlay() {
@@ -56,7 +56,8 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
         val y = prefs.getFloat("overlay_y", 0f)
         val dx = prefs.getFloat("overlay_dx", 0f)
         val dy = prefs.getFloat("overlay_dy", 0f)
-        overlayView?.setGuide(valid, x, y, dx, dy)
+        val segments = prefs.getString("overlay_segments", "") ?: ""
+        overlayView?.setGuide(valid, x, y, dx, dy, segments)
     }
 
     override fun onDestroy() {
@@ -75,8 +76,13 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
         private var y = 0f
         private var dx = 0f
         private var dy = 0f
+        private var segments = emptyList<FloatArray>()
 
-        fun setGuide(isValid: Boolean, ballX: Float, ballY: Float, dirX: Float, dirY: Float) {
+        fun setGuide(isValid: Boolean, ballX: Float, ballY: Float, dirX: Float, dirY: Float, rawSegments: String) {
+            segments = rawSegments.split(";").mapNotNull { item ->
+                val values = item.split(",").mapNotNull { it.toFloatOrNull() }
+                if (values.size == 4 && values.all { it.isFinite() }) values.toFloatArray() else null
+            }
             valid = isValid
             x = ballX.coerceIn(0f, 1f)
             y = ballY.coerceIn(0f, 1f)
@@ -111,6 +117,13 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
             canvas.drawLine(startX, startY, endX, endY, paint)
             paint.style = Paint.Style.FILL
             canvas.drawCircle(startX, startY, 10f, paint)
+            paint.color = 0xFF40C4FF.toInt()
+            paint.strokeWidth = 4f
+            paint.style = Paint.Style.STROKE
+            for (segment in segments) {
+                canvas.drawLine(segment[0] * width, segment[1] * height,
+                    segment[2] * width, segment[3] * height, paint)
+            }
         }
     }
 }
