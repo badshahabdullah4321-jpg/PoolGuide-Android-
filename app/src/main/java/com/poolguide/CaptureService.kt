@@ -213,7 +213,7 @@ class CaptureService : Service() {
             )
         } else null
         val overlaySegments = liveShot?.segments?.joinToString(";") {
-            "\${it.startX},\${it.startY},\${it.endX},\${it.endY}"
+            "${it.startX},${it.startY},${it.endX},${it.endY}"
         } ?: ""
         getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("overlay_segments", overlaySegments).apply()
         val cvSummary = when {
@@ -407,7 +407,7 @@ class CaptureService : Service() {
             getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
         }
         return if (positions.isEmpty()) {
-            "Live frame OK (\${width}x\${height})\nWhite-ball candidates: 0\n\${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\n${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
         } else {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + "\n\n$cvSummary" + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
