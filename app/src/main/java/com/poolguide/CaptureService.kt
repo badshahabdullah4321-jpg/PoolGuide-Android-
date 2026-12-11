@@ -265,28 +265,37 @@ class CaptureService : Service() {
         val positions = sorted.mapIndexed { index, p ->
             "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
         }
-        val directionLines = ArrayList<String>()
+        // Track the strongest shaft proposal for this frame. Keep the tracker alive
+        // across frames so small pixel fluctuations are smoothed over time.
+        var bestIndex = -1
+        var bestProposal: CueShaftDetector.Proposal? = null
         for (i in candidates.indices) {
-            cueDirectionTracker.reset()
-            val ball = candidates[i]
             val gridPoint = candidateGridCenters[i]
             val proposal = cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
-            if (proposal != null) {
-                val butt = CueDirectionTracker.Point(
-                    (proposal.buttGridX * step / width).coerceIn(0f, 1f),
-                    (proposal.buttGridY * step / height).coerceIn(0f, 1f)
-                )
-                val estimate = cueDirectionTracker.update(CueDirectionTracker.Point(ball.first, ball.second), butt)
-                if (estimate != null) {
-                    directionLines.add("Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; not confirmed)")
-                }
+            if (proposal != null && (bestProposal == null || proposal.confidence > bestProposal!!.confidence)) {
+                bestIndex = i
+                bestProposal = proposal
             }
         }
-        if (directionLines.isEmpty()) cueDirectionTracker.reset()
+        var directionLine: String? = null
+        if (bestIndex >= 0 && bestProposal != null) {
+            val ball = candidates[bestIndex]
+            val proposal = bestProposal!!
+            val butt = CueDirectionTracker.Point(
+                (proposal.buttGridX * step / width).coerceIn(0f, 1f),
+                (proposal.buttGridY * step / height).coerceIn(0f, 1f)
+            )
+            val estimate = cueDirectionTracker.update(CueDirectionTracker.Point(ball.first, ball.second), butt)
+            if (estimate != null) {
+                directionLine = "Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; candidate-based, not confirmed)"
+            }
+        } else {
+            cueDirectionTracker.reset()
+        }
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
         } else {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nCandidates are not yet confirmed as the cue ball."
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nCandidates are not yet confirmed as the cue ball." + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
     }
 
