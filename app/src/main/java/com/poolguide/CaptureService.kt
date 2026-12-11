@@ -40,6 +40,7 @@ class CaptureService : Service() {
     private var lastFrameAt = 0L
     private var startHandled = false
     private val openCvVision = OpenCvTableVision()
+    private val liveShotEngine = LiveShotEngine()
     private val cueLineTemporalTracker = CueLineTemporalTracker()
     private val cueShaftDetector = CueShaftDetector()
     private val cueDirectionTracker = CueDirectionTracker()
@@ -191,12 +192,27 @@ class CaptureService : Service() {
             cueLineTemporalTracker.reset()
             null
         }
+        val liveShot = if (cvResult != null && stableCvCueLine != null && cvResult.cueBall != null) {
+            val cueIndex = cvResult.balls.indexOf(cvResult.cueBall)
+            liveShotEngine.analyze(
+                cvResult.corners.map { TableCalibration.Point(it.x, it.y) },
+                cvResult.balls.map { LiveShotEngine.ScreenBall(it.center.x, it.center.y, it.radius, it.meanBrightness) },
+                cueIndex,
+                cvResult.pockets.map { TableCalibration.Point(it.x, it.y) },
+                stableCvCueLine.angleDegrees, gridW, gridH
+            )
+        } else null
+        val overlaySegments = liveShot?.segments?.joinToString(";") {
+            "\${it.startX},\${it.startY},\${it.endX},\${it.endY}"
+        } ?: ""
+        getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("overlay_segments", overlaySegments).apply()
         val cvSummary = when {
             cvResult == null -> "OpenCV table: not confidently localized; legacy scan only."
-            else -> "OpenCV table: 4-corner candidate; object-ball circles: \${cvResult.balls.size}; " +
-                "pocket points: 6 estimated from rails (not independently confirmed)." +
-                (cvResult.cueBall?.let { " Brightest ball candidate: x=\${(it.center.x*100).toInt()}%, y=\${(it.center.y*100).toInt()}%." } ?: " Cue-ball circle not confirmed.") +
-                (stableCvCueLine?.let { " Cue-axis temporal lock: \${it.frames} frames at \${it.angleDegrees.toInt()}°." } ?: " Cue-axis: waiting for 3 consistent frames.")
+            else -> "OpenCV table: 4-corner candidate; object-ball circles: " + cvResult.balls.size +
+                "; pocket points: 6 estimated from rails (not independently confirmed)." +
+                (cvResult.cueBall?.let { " Brightest ball candidate: x=" + (it.center.x*100).toInt() + "%, y=" + (it.center.y*100).toInt() + "%." } ?: " Cue-ball circle not confirmed.") +
+                (stableCvCueLine?.let { " Cue-axis temporal lock: " + it.frames + " frames at " + it.angleDegrees.toInt() + "°." } ?: " Cue-axis: waiting for 3 consistent frames.") +
+                (liveShot?.let { " Live geometry: " + it.event + "; target=" + (it.targetBall ?: "none") + "; pocket=" + (it.pocket ?: "none") + "." } ?: " Live shot geometry: waiting for a stable cue-axis and table detection.")
         }
         // Do not assume a green table: candidate filtering below uses ball geometry
         // and solid-white coverage, regardless of the felt/table theme.
