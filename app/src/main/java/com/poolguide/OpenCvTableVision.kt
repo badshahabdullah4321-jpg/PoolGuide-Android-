@@ -7,6 +7,7 @@ import kotlin.math.*
 /** Color-independent table quadrilateral and ball detector on a downsampled RGBA frame.
  * Six pocket coordinates are geometry estimates from the table, not confirmed dark-hole detections. */
 class OpenCvTableVision {
+ var lastFailureReason: String = "Not processed yet"; private set
  data class P(val x:Float,val y:Float)
  data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float,val hue:Double=0.0,val saturation:Double=0.0,val fillContrast:Double=0.0)
  data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?,val cueLineConfidence:Float,val pocketConfidence:List<Float>)
@@ -19,18 +20,19 @@ class OpenCvTableVision {
   };return inside
  }
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
-  if(w<64||h<64||bytes.size!=w*h*4)return null
+  lastFailureReason=""
+  if(w<64||h<64||bytes.size!=w*h*4){lastFailureReason="Invalid frame dimensions or RGBA buffer";return null}
   val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
   try {
    src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.cvtColor(src,rgb,Imgproc.COLOR_RGBA2RGB);Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
    Imgproc.GaussianBlur(gray,blur,Size(5.0,5.0),1.2);Imgproc.Canny(blur,edges,45.0,130.0);edges.copyTo(input)
-   val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_EXTERNAL,Imgproc.CHAIN_APPROX_SIMPLE)
-   val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null)return null
+   val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_LIST,Imgproc.CHAIN_APPROX_SIMPLE)
+   val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null){lastFailureReason=lastQuadDiagnostic;return null}
    val mask=Mat.zeros(h,w,CvType.CV_8UC1);val polygon=MatOfPoint(*quad.toTypedArray())
    Imgproc.fillConvexPoly(mask,polygon,Scalar(255.0));val roi=Mat();gray.copyTo(roi,mask)
    val tableW=(dist(quad[0],quad[1])+dist(quad[3],quad[2]))/2
-   val minR=max(3,(tableW*.010).toInt());val maxR=max(minR+2,(tableW*.030).toInt())
-   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(8.0,minR*1.65),110.0,20.0,minR,maxR)
+   val minR=max(3,(tableW*.008).toInt());val maxR=max(minR+3,(tableW*.038).toInt())
+   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(7.0,minR*1.45),100.0,16.0,minR,maxR)
    val found=ArrayList<Ball>()
    for(i in 0 until circles.cols()){
     val v=circles.get(0,i)?:continue;if(v.size<3)continue
@@ -131,17 +133,39 @@ class OpenCvTableVision {
   return expected.any { hypot(it.x-x,it.y-y)<radius }
  }
 
+ private var lastQuadDiagnostic: String = "No quadrilateral candidate"
  private fun findQuad(cs:List<MatOfPoint>,w:Int,h:Int):List<Point>?{
-  var best:List<Point>?=null;var bestArea=0.0
-  for(c in cs){val area=abs(Imgproc.contourArea(c));if(area<w.toDouble()*h*.12||area>w.toDouble()*h*.92)continue
-   val curve=MatOfPoint2f(*c.toArray());val approx=MatOfPoint2f()
-   Imgproc.approxPolyDP(curve,approx,Imgproc.arcLength(curve,true)*.025,true)
-   val p=approx.toArray().toList();curve.release();approx.release();if(p.size!=4||!convex(p))continue
-   val q=order(p);val tw=(dist(q[0],q[1])+dist(q[3],q[2]))/2;val th=(dist(q[0],q[3])+dist(q[1],q[2]))/2
-   if(tw<th*1.55||tw/th>2.75)continue
-   if(tw<w*.28||th<h*.18)continue
-   if(area>bestArea){bestArea=area;best=q}
-  };return best
+  var best:List<Point>?=null;var bestScore=0.0;var largestArea=0.0;var sizeCandidates=0
+  val minArea=w.toDouble()*h*.035
+  for(c in cs){
+   val area=abs(Imgproc.contourArea(c));largestArea=max(largestArea,area)
+   if(area<minArea||area>w.toDouble()*h*.97)continue
+   val curve=MatOfPoint2f(*c.toArray())
+   val perimeter=Imgproc.arcLength(curve,true)
+   for(epsilon in doubleArrayOf(.012,.018,.025,.035,.045,.060)){
+    val approx=MatOfPoint2f()
+    Imgproc.approxPolyDP(curve,approx,perimeter*epsilon,true)
+    val p=approx.toArray().toList();approx.release()
+    if(p.size!=4||!convex(p))continue
+    var q=order(p)
+    var tw=(dist(q[0],q[1])+dist(q[3],q[2]))/2
+    var th=(dist(q[0],q[3])+dist(q[1],q[2]))/2
+    // A portrait phone can show the pool table rotated 90 degrees.
+    // Rotate the corner sequence so the long physical table axis is canonical X.
+    if(tw<th){q=listOf(q[1],q[2],q[3],q[0]);val swap=tw;tw=th;th=swap}
+    val ratio=tw/th
+    if(ratio !in 1.45..2.90||tw<w*.24||th<min(h*.075,w*.10))continue
+    sizeCandidates++
+    val ratioScore=1.0-abs(ratio-2.0)/1.0
+    val score=area*(0.65+0.35*ratioScore.coerceIn(0.0,1.0))
+    if(score>bestScore){bestScore=score;best=q}
+   }
+   curve.release()
+  }
+  lastQuadDiagnostic=if(best==null)
+   "No table quadrilateral (contours=${cs.size}, largest edge area=${(largestArea/(w.toDouble()*h)*100).toInt()}%, plausible-size quads=$sizeCandidates)"
+   else ""
+  return best
  }
  private fun order(p:List<Point>):List<Point>{
   val cx=p.map{it.x}.average();val cy=p.map{it.y}.average();val s=p.sortedBy{atan2(it.y-cy,it.x-cx)}

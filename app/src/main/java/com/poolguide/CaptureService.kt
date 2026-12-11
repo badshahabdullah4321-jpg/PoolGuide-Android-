@@ -178,7 +178,7 @@ class CaptureService : Service() {
                 val darkest = min(r, min(g, b))
                 // Cue-ball pixels are close to neutral white. A tighter colour spread
                 // reduces white UI/text and coloured-ball highlights.
-                white[idx] = r >= 190 && g >= 190 && b >= 185 && brightest - darkest <= 34
+                white[idx] = r >= 170 && g >= 170 && b >= 165 && brightest - darkest <= 48
                 val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
                 val neutralShaft = brightest in 85..225 && brightest - darkest <= 36
                 // Keep pale/white cue-stick skins in the shaft mask; radial search starts beyond the cue-ball disk.
@@ -242,7 +242,7 @@ class CaptureService : Service() {
         } ?: ""
         getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("overlay_segments", overlaySegments).apply()
         val cvSummary = when {
-            cvResult == null -> "OpenCV table: not confidently localized; legacy scan only."
+            cvResult == null -> "OpenCV table: not confidently localized (" + openCvVision.lastFailureReason + "); legacy scan only."
             else -> "OpenCV table: 4-corner candidate; object-ball circles: " + cvResult.balls.size +
                 "; pocket dark-region evidence: " + cvResult.pocketConfidence.count { it >= 0.30f } + "/6 (positions estimated from rail geometry)." +
                 (cvResult.cueBall?.let { " Brightest ball candidate: x=" + (it.center.x*100).toInt() + "%, y=" + (it.center.y*100).toInt() + "%." } ?: " Cue-ball circle not confirmed.") +
@@ -297,7 +297,7 @@ class CaptureService : Service() {
             val boxH = maxY - minY + 1
             val ratio = boxW.toFloat() / boxH.toFloat()
             val fillRatio = count.toFloat() / (boxW * boxH).toFloat()
-            if (count !in 2..48 || boxW !in 2..13 || boxH !in 2..13 ||
+            if (count !in 2..240 || boxW !in 2..19 || boxH !in 2..19 ||
                 ratio !in 0.55f..1.8f || fillRatio < 0.12f) continue
 
             val gridCenterX = sumX.toFloat() / count
@@ -328,7 +328,7 @@ class CaptureService : Service() {
                 }
             }
             // Reject small white highlights and UI fragments more aggressively.
-            if (whiteCoverage < 0.38f) continue
+            if (whiteCoverage < 0.30f) continue
 
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
