@@ -40,6 +40,7 @@ class CaptureService : Service() {
     private var lastFrameAt = 0L
     private var startHandled = false
     private val openCvVision = OpenCvTableVision()
+    private val cueLineTemporalTracker = CueLineTemporalTracker()
     private val cueShaftDetector = CueShaftDetector()
     private val cueDirectionTracker = CueDirectionTracker()
     private var lastCueAngle: Float? = null
