@@ -53,7 +53,7 @@ class BallTemporalTracker(
                     continue
                 }
                 val huePenalty = if (current.saturation > 45.0 && previous.saturation > 45.0) {
-                    hueDistance(current.hue, previous.hue) * 0.40
+                    hueDistance(current.hue, previous.hue) * 0.45
                 } else 0.0
                 val saturationPenalty = abs(current.saturation - previous.saturation) * 0.025
                 val brightnessPenalty = abs(current.brightness - previous.brightness) * 0.025
