@@ -289,10 +289,13 @@ class CaptureService : Service() {
             }
             if (!duplicatesExisting) retainedIndices.add(index)
         }
-        val displayIndices = retainedIndices.sortedBy { candidates[it].second }.take(12)
+        // Show strongest candidates first. Sorting only by screen Y hid the best
+        // cue-ball proposal whenever UI highlights near the top edge filled the list.
+        val displayIndices = retainedIndices.sortedByDescending { candidateScores[it] }.take(12)
         val positions = displayIndices.mapIndexed { index, candidateIndex ->
             val p = candidates[candidateIndex]
-            "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
+            val bestLabel = if (candidateIndex == retainedIndices.firstOrNull()) " [BEST]" else ""
+            "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%$bestLabel"
         }
         // Select the strongest de-duplicated cue-ball candidate first, then search
         // for a shaft only from that point.
