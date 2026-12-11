@@ -22,12 +22,35 @@ class OpenCvTableVision {
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   lastFailureReason=""
   if(w<64||h<64||bytes.size!=w*h*4){lastFailureReason="Invalid frame dimensions or RGBA buffer";return null}
-  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
+  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val enhanced=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
   try {
-   src.put(0,0,bytes);Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY);Imgproc.cvtColor(src,rgb,Imgproc.COLOR_RGBA2RGB);Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
-   Imgproc.GaussianBlur(gray,blur,Size(5.0,5.0),1.2);Imgproc.Canny(blur,edges,45.0,130.0);edges.copyTo(input)
+   src.put(0,0,bytes)
+   Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY)
+   Imgproc.cvtColor(src,rgb,Imgproc.COLOR_RGBA2RGB);Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
+   // Normalize luminance for compressed or low-contrast game rails.
+   // Retry with lower Canny thresholds when the initial edge map is nearly empty.
+   Imgproc.equalizeHist(gray,enhanced)
+   Imgproc.GaussianBlur(enhanced,blur,Size(5.0,5.0),1.2)
+   Imgproc.Canny(blur,edges,30.0,90.0)
+   var edgePixels=Core.countNonZero(edges)
+   if(edgePixels<max(30,(w.toLong()*h/2500L).toInt())){
+    Imgproc.Canny(blur,edges,12.0,36.0)
+    edgePixels=Core.countNonZero(edges)
+   }
+   if(edgePixels>0){
+    val kernel=Imgproc.getStructuringElement(Imgproc.MORPH_RECT,Size(3.0,3.0))
+    Imgproc.morphologyEx(edges,edges,Imgproc.MORPH_CLOSE,kernel)
+    kernel.release()
+   }
+   edges.copyTo(input)
    val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_LIST,Imgproc.CHAIN_APPROX_SIMPLE)
-   val quad=findQuad(contours,w,h);contours.forEach{it.release()};if(quad==null){lastFailureReason=lastQuadDiagnostic;return null}
+   val quad=findQuad(contours,w,h)
+   if(quad==null){
+    val mm=Core.minMaxLoc(gray)
+    lastFailureReason=lastQuadDiagnostic+"; edge pixels="+edgePixels+"; grayscale="+mm.minVal.toInt()+".."+mm.maxVal.toInt()
+   }
+   contours.forEach{it.release()}
+   if(quad==null)return null
    val mask=Mat.zeros(h,w,CvType.CV_8UC1);val polygon=MatOfPoint(*quad.toTypedArray())
    Imgproc.fillConvexPoly(mask,polygon,Scalar(255.0));val roi=Mat();gray.copyTo(roi,mask)
    val tableW=(dist(quad[0],quad[1])+dist(quad[3],quad[2]))/2
@@ -125,7 +148,7 @@ class OpenCvTableVision {
    val line=cue?.let{cueLine(edges,it.center,it.radius*w,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
-  }finally{src.release();rgb.release();gray.release();hsv.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
+  }finally{src.release();rgb.release();gray.release();hsv.release();enhanced.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
  }
  private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
