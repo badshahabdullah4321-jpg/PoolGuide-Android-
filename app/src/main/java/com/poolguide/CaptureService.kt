@@ -201,6 +201,9 @@ class CaptureService : Service() {
                 .putFloat("overlay_dx", kotlin.math.cos(radians).toFloat())
                 .putFloat("overlay_dy", (kotlin.math.sin(radians) * gridH.toFloat() / gridW.toFloat()).toFloat())
                 .apply()
+        } else {
+            // Never leave an old cue guide visible after the visual lock is lost.
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
         }
         val liveShot = if (cvResult != null && stableCvCueLine != null && cvResult.cueBall != null) {
             val cueIndex = cvResult.balls.indexOf(cvResult.cueBall)
