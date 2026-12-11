@@ -51,7 +51,7 @@ class OpenCvTableVision {
     for(py in max(0,(expected.y-pr).toInt())..min(h-1,(expected.y+pr).toInt())){
      for(px in max(0,(expected.x-pr).toInt())..min(w-1,(expected.x+pr).toInt())){
       val ox=px-expected.x;val oy=py-expected.y
-      if(ox*ox+oy*oy>pr*pr)continue
+      if(ox*ox+oy*oy>pr.toDouble()*pr.toDouble())continue
       val value=gray.get(py,px)?.getOrNull(0)?:continue
       total++
       if(value<75.0){
