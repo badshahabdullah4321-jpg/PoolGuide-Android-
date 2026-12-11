@@ -148,8 +148,8 @@ class OpenCvTableVision {
     if(nearGap<radius*.55||nearGap>radius*3.5||farGap<tableW*.10)continue
     val perpendicular=abs(dx*(cy-y1)-(cx-x1)*dy)/length
     if(perpendicular>radius*2.0)continue
-    val nearX=if(d1<d2)x1 else x2;val nearY=if(d1<d2)y1 else y2
-    val farX=if(d1<d2)x2 else x1;val farY=if(d1<d2)y2
+    val nearX:Double;val nearY:Double;val farX:Double;val farY:Double
+    if(d1<d2){nearX=x1;nearY=y1;farX=x2;farY=y2}else{nearX=x2;nearY=y2;farX=x1;farY=y1}
     val radialFit=(1.0-perpendicular/(radius*2.0)).coerceIn(0.0,1.0)
     val gapFit=(1.0-nearGap/(radius*3.5)).coerceIn(0.0,1.0)
     val lengthFit=(length/(tableW*.24)).coerceIn(0.0,1.0)
