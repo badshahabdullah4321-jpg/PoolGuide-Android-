@@ -274,14 +274,31 @@ class CaptureService : Service() {
             candidateScores.add(candidateScore)
         }
 
-        val sorted = candidates.sortedBy { it.second }.take(12)
-        val positions = sorted.mapIndexed { index, p ->
+        // A single bright ball can split into nearby connected components because
+        // of highlights, antialiasing, or threshold gaps. Suppress near-duplicate
+        // centers while keeping the strongest-scoring component in each cluster.
+        // The 7-cell radius is below the expected center spacing of two touching
+        // pool balls at this sampling scale.
+        val rankedIndices = candidateScores.indices.sortedByDescending { candidateScores[it] }
+        val retainedIndices = ArrayList<Int>()
+        for (index in rankedIndices) {
+            val point = candidateGridCenters[index]
+            val duplicatesExisting = retainedIndices.any { kept ->
+                val other = candidateGridCenters[kept]
+                val dx = point.first - other.first
+                val dy = point.second - other.second
+                dx * dx + dy * dy < 49f
+            }
+            if (!duplicatesExisting) retainedIndices.add(index)
+        }
+        val displayIndices = retainedIndices.sortedBy { candidates[it].second }.take(12)
+        val positions = displayIndices.mapIndexed { index, candidateIndex ->
+            val p = candidates[candidateIndex]
             "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
         }
-        // Select the strongest cue-ball candidate first, then search for a shaft
-        // only from that point. This avoids attaching a direction to a reflection
-        // on a different ball when several bright components are present.
-        val bestIndex = candidateScores.indices.maxByOrNull { candidateScores[it] } ?: -1
+        // Select the strongest de-duplicated cue-ball candidate first, then search
+        // for a shaft only from that point.
+        val bestIndex = retainedIndices.firstOrNull() ?: -1
         val bestProposal: CueShaftDetector.Proposal? = if (bestIndex >= 0) {
             val gridPoint = candidateGridCenters[bestIndex]
             cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
