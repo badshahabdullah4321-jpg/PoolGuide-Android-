@@ -58,6 +58,8 @@ class CaptureService : Service() {
             return START_NOT_STICKY
         }
         getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+            .putBoolean("capture_running", true)
+            .putString("service_state", "Capture service started; waiting for frames.")
             .putString("last_result", "Starting screen capture… waiting for first frame.")
             .apply()
         try {
@@ -67,6 +69,8 @@ class CaptureService : Service() {
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
                     getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                        .putBoolean("capture_running", false)
+                        .putString("service_state", "Screen capture stopped by Android or user. Start detection again.")
                         .putString("last_result", "Screen capture stopped by Android or user.")
                         .apply()
                     virtualDisplay?.release()
@@ -271,15 +275,25 @@ class CaptureService : Service() {
     private fun buildNotification(): Notification {
         return if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(this, CHANNEL_ID).setContentTitle("PoolGuide is detecting")
-                .setContentText("Local screen analysis is active").setSmallIcon(android.R.drawable.ic_menu_search).build()
+                .setContentText("Live detection is running — keep this notification visible").setOngoing(true).setOnlyAlertOnce(true).setSmallIcon(android.R.drawable.ic_menu_search).build()
         } else {
             @Suppress("DEPRECATION")
             Notification.Builder(this).setContentTitle("PoolGuide is detecting")
-                .setContentText("Local screen analysis is active").setSmallIcon(android.R.drawable.ic_menu_search).build()
+                .setContentText("Live detection is running — keep this notification visible").setOngoing(true).setOnlyAlertOnce(true).setSmallIcon(android.R.drawable.ic_menu_search).build()
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the foreground capture service alive if the user dismisses the app task.
+        // Android may still stop it; MediaProjection cannot be silently recreated.
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+            .putBoolean("capture_running", false)
+            .putString("service_state", "Capture service stopped. Start detection again and approve screen capture.")
+            .apply()
         virtualDisplay?.release()
         reader?.close()
         projection?.stop()
