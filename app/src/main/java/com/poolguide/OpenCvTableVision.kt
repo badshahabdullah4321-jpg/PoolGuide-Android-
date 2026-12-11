@@ -30,11 +30,11 @@ class OpenCvTableVision {
    Imgproc.fillConvexPoly(mask,polygon,Scalar(255.0));val roi=Mat();gray.copyTo(roi,mask)
    val tableW=(dist(quad[0],quad[1])+dist(quad[3],quad[2]))/2
    val minR=max(3,(tableW*.010).toInt());val maxR=max(minR+2,(tableW*.030).toInt())
-   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(8.0,minR*1.65),110.0,25.0,minR,maxR)
+   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(8.0,minR*1.65),110.0,20.0,minR,maxR)
    val found=ArrayList<Ball>()
    for(i in 0 until circles.cols()){
     val v=circles.get(0,i)?:continue;if(v.size<3)continue
-    val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y))continue
+    val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y)||nearPocket(quad,x,y,maxR*1.8))continue
     val x0=max(0,(x-r*.4).toInt());val y0=max(0,(y-r*.4).toInt())
     val sw=min(w-x0,max(1,(r*.8).toInt()));val sh=min(h-y0,max(1,(r*.8).toInt()))
     val patch=gray.submat(Rect(x0,y0,sw,sh));val brightness=Core.mean(patch).`val`[0];patch.release()
@@ -75,6 +75,12 @@ class OpenCvTableVision {
    mask.release();polygon.release();roi.release();return result
   }finally{src.release();gray.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
  }
+ private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
+  fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
+  val expected=listOf(q[0],mid(q[0],q[1]),q[1],q[2],mid(q[2],q[3]),q[3])
+  return expected.any { hypot(it.x-x,it.y-y)<radius }
+ }
+
  private fun findQuad(cs:List<MatOfPoint>,w:Int,h:Int):List<Point>?{
   var best:List<Point>?=null;var bestArea=0.0
   for(c in cs){val area=abs(Imgproc.contourArea(c));if(area<w.toDouble()*h*.12||area>w.toDouble()*h*.92)continue
