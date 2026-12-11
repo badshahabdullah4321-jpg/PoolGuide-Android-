@@ -22,7 +22,14 @@ class CueShaftDetectorTest {
         val width = 120
         val height = 120
         val mask = BooleanArray(width * height)
-        for (d in 8..32) mask[(50 - d) * width + (50 + d)] = true
+        // Model a narrow shaft several sampled pixels wide after downscaling.
+        for (d in 8..32) {
+            for (offset in -1..1) {
+                val x = 50 + d + offset
+                val y = 50 - d + offset
+                mask[y * width + x] = true
+            }
+        }
         val proposal = CueShaftDetector().detect(mask, width, height, 50f, 50f)
         assertNotNull(proposal)
         assertTrue(proposal!!.outwardX > 0.55f)
