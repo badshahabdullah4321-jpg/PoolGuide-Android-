@@ -16,11 +16,6 @@ class LiveShotEngine {
   if(corners.size!=4||balls.size<2||cueIndex !in balls.indices||pockets.size!=6||gridWidth<=0||gridHeight<=0)return null
   val calibration=TableCalibration()
   if(!calibration.calibrate(corners))return null
-  val reverse=TableCalibration()
-  if(!reverse.calibrate(listOf(TableCalibration.Point(0f,0f),TableCalibration.Point(1f,0f),
-      TableCalibration.Point(1f,1f),TableCalibration.Point(0f,1f))))return null
-  // Inverse mapping is calculated explicitly below from the four known correspondences.
-  val screenFromTable=ScreenToTableInverse(corners)
   val mapped=balls.map{b->calibration.map(TableCalibration.Point(b.x,b.y))?:return null}
   val cue=mapped[cueIndex]
   val screenTableWidth=((corners[1].x-corners[0].x)+(corners[2].x-corners[3].x)).let{abs(it)/2f}
@@ -62,8 +57,8 @@ class LiveShotEngine {
    val obj=mapped[selected.first]
    val pocket=pocketCanonical[selected.second]
    val ghost=selected.third.ghostBallCenter
-   val gs=screenFromTable.map(ghost.x,ghost.y)?:return null
-   val ps=screenFromTable.map(pocket.x,pocket.y)?:return null
+   val gs=calibration.unmap(TableCalibration.Point(ghost.x,ghost.y))?:return null
+   val ps=calibration.unmap(TableCalibration.Point(pocket.x,pocket.y))?:return null
    segments.add(Segment(balls[cueIndex].x,balls[cueIndex].y,gs.x,gs.y))
    segments.add(Segment(balls[selected.first].x,balls[selected.first].y,ps.x,ps.y))
    return Analysis(collision.event.name,selected.first,selected.second,segments,
@@ -77,17 +72,4 @@ class LiveShotEngine {
       null,segments,"No direct pocket line aligned with cue axis; first collision/cushion estimate only.")
  }
 
- private class ScreenToTableInverse(private val screenCorners:List<TableCalibration.Point>){
-  private val forward=TableCalibration()
-  init{forward.calibrate(screenCorners)}
-  fun map(x:Float,y:Float):TableCalibration.Point? {
-   // Newton-free inverse for a projective quadrilateral via a small fixed search is
-   // intentionally avoided; use bilinear interpolation as a stable display approximation.
-   val topX=screenCorners[0].x*(1-x)+screenCorners[1].x*x
-   val topY=screenCorners[0].y*(1-x)+screenCorners[1].y*x
-   val botX=screenCorners[3].x*(1-x)+screenCorners[2].x*x
-   val botY=screenCorners[3].y*(1-x)+screenCorners[2].y*x
-   return TableCalibration.Point(topX*(1-y)+botX*y,topY*(1-y)+botY*y)
-  }
- }
 }
