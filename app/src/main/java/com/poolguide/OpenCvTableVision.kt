@@ -37,7 +37,7 @@ class OpenCvTableVision {
     val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y))continue
     val x0=max(0,(x-r*.4).toInt());val y0=max(0,(y-r*.4).toInt())
     val sw=min(w-x0,max(1,(r*.8).toInt()));val sh=min(h-y0,max(1,(r*.8).toInt()))
-    val patch=gray.submat(Rect(x0,y0,sw,sh));val brightness=Core.mean(patch).get(0);patch.release()
+    val patch=gray.submat(Rect(x0,y0,sw,sh));val brightness=Core.mean(patch).`val`[0];patch.release()
     found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),brightness))
    }
    val balls=ArrayList<Ball>()
@@ -71,7 +71,7 @@ class OpenCvTableVision {
   val cx=(cue.x*w).toInt();val cy=(cue.y*h).toInt();val r=max(24,(tableW*.22).toInt());val x0=max(0,cx-r);val y0=max(0,cy-r);val rw=min(w-x0,2*r);val rh=min(h-y0,2*r);if(rw<8||rh<8)return null
   val roi=edges.submat(Rect(x0,y0,rw,rh));val lines=Mat()
   try{Imgproc.HoughLinesP(roi,lines,1.0,Math.PI/180,35,max(16.0,tableW*.06),max(4.0,tableW*.015));var angle:Double?=null;var scoreBest=Double.NEGATIVE_INFINITY;var lengthBest=0.0
-   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val dx=v[2]-v[0];val dy=v[3]-v[1];val length=hypot(dx,dy);val mx=(v[0]+v[2])/2+x0;val my=(v[1]+v[3])/2+y0;val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25;if(score>scoreBest){scoreBest=score;lengthBest=len;angle=Math.toDegrees(atan2(dy,dx))}};return angle?.let{it to (lengthBest/tableW).toFloat().coerceIn(0f,1f)}
+   for(i in 0 until lines.rows()){val v=lines.get(i,0)?:continue;if(v.size<4)continue;val dx=v[2]-v[0];val dy=v[3]-v[1];val length=hypot(dx,dy);val mx=(v[0]+v[2])/2+x0;val my=(v[1]+v[3])/2+y0;val score=length-hypot(mx-cx.toDouble(),my-cy.toDouble())*.25;if(score>scoreBest){scoreBest=score;lengthBest=length;angle=Math.toDegrees(atan2(dy,dx))}};return angle?.let{it to (lengthBest/tableW).toFloat().coerceIn(0f,1f)}
   }finally{roi.release();lines.release()}
  }
  private fun dist(a:Point,b:Point)=hypot(a.x-b.x,a.y-b.y)
