@@ -63,6 +63,19 @@ class CaptureService : Service() {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
+            // Android 14+ requires a MediaProjection callback before creating a virtual display.
+            projection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onStop() {
+                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                        .putString("last_result", "Screen capture stopped by Android or user.")
+                        .apply()
+                    virtualDisplay?.release()
+                    virtualDisplay = null
+                    reader?.close()
+                    reader = null
+                    stopSelf()
+                }
+            }, handler)
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
