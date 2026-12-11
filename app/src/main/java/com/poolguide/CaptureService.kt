@@ -267,6 +267,7 @@ class CaptureService : Service() {
         }
         val directionLines = ArrayList<String>()
         for (i in candidates.indices) {
+            cueDirectionTracker.reset()
             val ball = candidates[i]
             val gridPoint = candidateGridCenters[i]
             val proposal = cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
