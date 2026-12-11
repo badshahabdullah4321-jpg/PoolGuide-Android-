@@ -206,7 +206,7 @@ class CaptureService : Service() {
             val cueIndex = cvResult.balls.indexOf(cvResult.cueBall)
             liveShotEngine.analyze(
                 cvResult.corners.map { TableCalibration.Point(it.x, it.y) },
-                cvResult.balls.map { LiveShotEngine.ScreenBall(it.center.x, it.center.y, it.radius, it.meanBrightness) },
+                cvResult.balls.map { LiveShotEngine.ScreenBall(it.center.x, it.center.y, it.radius, it.brightness) },
                 cueIndex,
                 cvResult.pockets.map { TableCalibration.Point(it.x, it.y) },
                 stableCvCueLine.angleDegrees, gridW, gridH
