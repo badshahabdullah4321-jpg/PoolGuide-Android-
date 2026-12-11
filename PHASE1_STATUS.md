@@ -24,7 +24,7 @@
 - [x] Unit tests for straight collision, missed-ball cushion contact, direction normalization and invalid zero direction.
 - [x] Add direct pocket aiming via ghost-ball contact point.
 - [x] Add one-cushion bank-shot reflection and cushion intersection geometry.
-- [ ] Add multi-cushion bank-shot paths.
+- [x] Add ordered multi-cushion bank-shot path planning with geometric feasibility checks.
 - [ ] Connect detected ball centers and tracked cue direction to the geometry engine.
 - [ ] Validate path predictions against actual gameplay and tune table/ball geometry.
 
