@@ -257,6 +257,9 @@ class CaptureService : Service() {
 
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
+            // Suppress obvious HUD/status-bar candidates outside the central gameplay band.
+            // This is a conservative screen-space gate, NOT table-boundary detection.
+            if (!CandidateScreenGate.isInsideGameplayBand(centerX, centerY)) continue
             // Rank compact, near-circular, bright-neutral components surrounded by felt.
             // This selects the best cue-ball candidate; it is not proof of ball identity.
             val shapeScore = (1f - kotlin.math.abs(1f - ratio) / 0.8f).coerceIn(0f, 1f)
