@@ -147,27 +147,42 @@ class CaptureService : Service() {
         val buffer = plane.buffer
         val pixelStride = plane.pixelStride
         val rowStride = plane.rowStride
-        val width = image.width
-        val height = image.height
-        // Sample directly from the Image plane. Avoid allocating and copying a full-screen
-        // Bitmap every frame; this substantially reduces memory churn on mid-range phones.
-        buffer.rewind()
+        val crop = image.cropRect
+        val width = crop.width()
+        val height = crop.height()
+        // Image.Plane buffers may include row padding and a non-zero crop origin.
+        // Keep the original buffer base and include cropRect offsets in every read.
+        val basePosition = buffer.position()
+        val limit = buffer.limit()
         val step = max(2, max(width, height) / 540)
         val gridW = (width + step - 1) / step
         val gridH = (height + step - 1) / step
         val white = BooleanArray(gridW * gridH)
         val shaft = BooleanArray(gridW * gridH)
         val rgbaFrame = ByteArray(gridW * gridH * 4)
+        var sampled = 0
+        var minChannel = 255
+        var maxChannel = 0
+        var minAlpha = 255
+        var maxAlpha = 0
 
         for (gy in 0 until gridH) {
             val py = min(height - 1, gy * step + step / 2)
             for (gx in 0 until gridW) {
                 val px = min(width - 1, gx * step + step / 2)
-                val offset = py * rowStride + px * pixelStride
-                if (offset < 0 || offset + 2 >= buffer.limit()) continue
+                val absoluteX = px + crop.left
+                val absoluteY = py + crop.top
+                val offset = basePosition + absoluteY * rowStride + absoluteX * pixelStride
+                if (offset < basePosition || offset + 2 >= limit) continue
                 val r = buffer.get(offset).toInt() and 255
                 val g = buffer.get(offset + 1).toInt() and 255
                 val b = buffer.get(offset + 2).toInt() and 255
+                sampled++
+                minChannel = min(minChannel, min(r, min(g, b)))
+                maxChannel = max(maxChannel, max(r, max(g, b)))
+                val alpha = if (pixelStride >= 4 && offset + 3 < limit) buffer.get(offset + 3).toInt() and 255 else 255
+                minAlpha = min(minAlpha, alpha)
+                maxAlpha = max(maxAlpha, alpha)
                 val idx = gy * gridW + gx
                 val rgbaOffset = idx * 4
                 rgbaFrame[rgbaOffset] = r.toByte()
@@ -184,6 +199,12 @@ class CaptureService : Service() {
                 // Keep pale/white cue-stick skins in the shaft mask; radial search starts beyond the cue-ball disk.
                 shaft[idx] = woodTone || neutralShaft
             }
+        }
+        if (sampled == 0 || maxChannel == 0) {
+            ballTemporalTracker.reset()
+            cueLineTemporalTracker.reset()
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
+            return "Live frame OK (${image.width}x${image.height}); crop=${crop.left},${crop.top},${crop.width()}x${crop.height()}; pixelStride=$pixelStride rowStride=$rowStride buffer=$basePosition..$limit; sampled=$sampled RGB=$minChannel..$maxChannel alpha=$minAlpha..$maxAlpha. Screen capture pixels are blank/zero; vision detection paused."
         }
         val rawCvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
         val cvResult = rawCvResult?.let { raw ->
