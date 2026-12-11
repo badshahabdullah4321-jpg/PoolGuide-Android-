@@ -9,7 +9,7 @@ import kotlin.math.sin
 class CueLineTemporalTracker(
     private val requiredFrames: Int = 3,
     private val maxJumpDegrees: Float = 16f,
-    private val windowSize: Int = 5
+    private val windowSize: Int = 3
 ) {
     data class Stable(val angleDegrees: Float, val confidence: Float, val frames: Int)
     private data class Sample(val angle: Float, val confidence: Float)
