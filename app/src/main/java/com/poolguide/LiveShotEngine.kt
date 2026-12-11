@@ -79,7 +79,7 @@ class LiveShotEngine {
     }
     if(cuePathBlocked)continue
     val vx=ghost.x-cue.x;val vy=ghost.y-cue.y
-    val length=sqrt(vx*vx+vy*vy);if(length<=1e-5f
+    val length=sqrt(vx*vx+vy*vy);if(length<=1e-5f)continue
     val alignment=(vx/length*dx+vy/length*dy)/sqrt(dx*dx+dy*dy).coerceAtLeast(1e-6f)
     val score=(1f-alignment)*4f+length
     if(alignment>0.70f&&score<bestScore){bestScore=score;best=Triple(ballIndex,pi,plan)}
