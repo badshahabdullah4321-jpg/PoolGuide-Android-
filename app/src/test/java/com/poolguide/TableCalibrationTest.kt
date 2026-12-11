@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TableCalibrationTest {
-    @Test fun mapsAxisAlignedRectangleToUnitTable() {
+    @Test fun mapsAxisAlignedRectangleToTwoByOneTable() {
         val calibration = TableCalibration()
         assertTrue(calibration.calibrate(listOf(
             TableCalibration.Point(0.1f, 0.2f),
@@ -17,7 +17,7 @@ class TableCalibrationTest {
         )))
         val center = calibration.map(TableCalibration.Point(0.5f, 0.5f))
         assertNotNull(center)
-        assertEquals(0.5f, center!!.x, 0.001f)
+        assertEquals(1f, center!!.x, 0.001f)
         assertEquals(0.5f, center.y, 0.001f)
     }
 
@@ -31,8 +31,8 @@ class TableCalibrationTest {
         val calibration = TableCalibration()
         assertTrue(calibration.calibrate(corners))
         val expected = listOf(
-            TableCalibration.Point(0f, 0f), TableCalibration.Point(1f, 0f),
-            TableCalibration.Point(1f, 1f), TableCalibration.Point(0f, 1f)
+            TableCalibration.Point(0f, 0f), TableCalibration.Point(2f, 0f),
+            TableCalibration.Point(2f, 1f), TableCalibration.Point(0f, 1f)
         )
         for (i in corners.indices) {
             val mapped = calibration.map(corners[i])
