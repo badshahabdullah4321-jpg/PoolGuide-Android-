@@ -35,5 +35,10 @@
 - [ ] Verify overlay alignment, permissions and draw-over-game behavior on the user's Nubia device.
 - [ ] Extend the overlay from a cue-direction ray to object-ball collision and pocket-path guides after reliable ball/table detection is connected.
 
+## Final combined test preparation (2026-12-11)
+- [x] Register `GuidelineOverlayService` in AndroidManifest; the overlay class was present but its service declaration was missing, which would prevent Android from starting it.
+- [ ] Verify the overlay service can start with permission on Nubia Focus 2 and aligns over the game.
+- [ ] One consolidated real-device test still required for live cue-ball/stick accuracy, overlay alignment, landscape/portrait orientation and session stability.
+
 ## Completion rules
 Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 now includes initial collision, direct-pocket, one-cushion and ordered multi-cushion bank geometry with synthetic unit tests. Phase 4 has an initial cue-direction overlay, but Phase 3 is not yet connected to reliable object-ball/table detections, and full pocket/collision paths are not yet drawn. No complete spin/friction simulation is implemented. The app does not control gameplay.
