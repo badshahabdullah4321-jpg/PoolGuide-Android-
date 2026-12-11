@@ -16,6 +16,11 @@ class CueBallClassifierTest {
         val score = CueBallClassifier.whiteScore(10.0, 65.0)
         assertFalse(CueBallClassifier.isCueBall(score, 65.0))
     }
+    @Test fun rejectsHollowWhiteAimRingWithNoFilledCentreContrast() {
+        val score = CueBallClassifier.whiteScore(12.0, 235.0)
+        assertFalse(CueBallClassifier.isCueBall(score, 235.0, 2.0))
+        assertTrue(CueBallClassifier.isCueBall(score, 235.0, 24.0))
+    }
     @Test fun rejectsInvalidSamples() {
         assertEquals(0f, CueBallClassifier.whiteScore(Double.NaN, 200.0))
         assertFalse(CueBallClassifier.isCueBall(Float.NaN, 200.0))

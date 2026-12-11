@@ -8,7 +8,7 @@ import kotlin.math.*
  * Six pocket coordinates are geometry estimates from the table, not confirmed dark-hole detections. */
 class OpenCvTableVision {
  data class P(val x:Float,val y:Float)
- data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float,val hue:Double=0.0,val saturation:Double=0.0)
+ data class Ball(val center:P,val radius:Float,val brightness:Double,val whiteScore:Float,val hue:Double=0.0,val saturation:Double=0.0,val fillContrast:Double=0.0)
  data class Result(val corners:List<P>,val balls:List<Ball>,val pockets:List<P>,val cueBall:Ball?,val cueLineAngle:Double?,val cueLineConfidence:Float,val pocketConfidence:List<Float>)
  fun containsNormalized(corners:List<P>,x:Float,y:Float):Boolean {
   if(corners.size!=4||!x.isFinite()||!y.isFinite())return false
@@ -43,13 +43,35 @@ class OpenCvTableVision {
     Imgproc.circle(diskMask,Point(x-x0,y-y0),max(1,(r*.72).toInt()),Scalar(255.0),-1)
     val grayMean=Core.mean(grayPatch,diskMask).`val`[0]
     val hsvMean=Core.mean(hsvPatch,diskMask).`val`
+    // A hollow aiming ring can look like a ball to HoughCircles. Compare the
+    // candidate's filled centre with the surrounding table sampled outside its rim.
+    val bgHue=ArrayList<Double>();val bgSat=ArrayList<Double>();val bgValue=ArrayList<Double>()
+    for(k in 0 until 16){
+     val angle=2.0*Math.PI*k/16.0
+     val bx=(x+cos(angle)*r*1.25).toInt();val by=(y+sin(angle)*r*1.25).toInt()
+     if(bx !in 0 until w||by !in 0 until h)continue
+     val sample=hsv.get(by,bx)?:continue
+     if(sample.size>=3){bgHue.add(sample[0]);bgSat.add(sample[1]);bgValue.add(sample[2])}
+    }
+    fun median(values:List<Double>,fallback:Double):Double =
+     if(values.size<8)fallback else values.sorted()[values.size/2]
+    val backgroundHue=median(bgHue,hsvMean[0])
+    val backgroundSat=median(bgSat,hsvMean[1])
+    val backgroundValue=median(bgValue,hsvMean[2])
+    val rawHueDifference=abs(hsvMean[0]-backgroundHue)%180.0
+    val hueDifference=min(rawHueDifference,180.0-rawHueDifference)
+    val hueContrast=if(hsvMean[1]>40.0&&backgroundSat>40.0)hueDifference*0.25 else 0.0
+    val fillContrast=abs(hsvMean[1]-backgroundSat)*0.45+
+     abs(hsvMean[2]-backgroundValue)*0.55+hueContrast
     val whiteScore=CueBallClassifier.whiteScore(hsvMean[1],hsvMean[2])
     grayPatch.release();hsvPatch.release();diskMask.release()
-    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore,hsvMean[0],hsvMean[1]))
+    // A ring marker has almost no filled-centre contrast against the table.
+    if(bgHue.size<8||fillContrast<6.0)continue
+    found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore,hsvMean[0],hsvMean[1],fillContrast))
    }
    val balls=ArrayList<Ball>()
    for(b in found.sortedByDescending{it.brightness})if(balls.none{hypot(((it.center.x-b.center.x)*w).toDouble(),((it.center.y-b.center.y)*h).toDouble())<max(it.radius,b.radius)*w*1.5})balls.add(b)
-   val cue=balls.filter{CueBallClassifier.isCueBall(it.whiteScore,it.brightness)}.maxByOrNull{it.whiteScore}
+   val cue=balls.filter{CueBallClassifier.isCueBall(it.whiteScore,it.brightness,it.fillContrast)}.maxByOrNull{it.whiteScore}
    fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
    val pocketLocations=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3])
    val pocketDetections=pocketLocations.map { expected ->

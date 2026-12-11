@@ -1,6 +1,6 @@
 package com.poolguide
 
-/** Plain-white cue-ball classifier using whole-ball mean HSV evidence, not a single highlight. */
+/** Plain-white cue-ball classifier using whole-ball HSV and filled-centre contrast. */
 object CueBallClassifier {
     fun whiteScore(meanSaturation: Double, meanValue: Double): Float {
         if (!meanSaturation.isFinite() || !meanValue.isFinite()) return 0f
@@ -9,6 +9,9 @@ object CueBallClassifier {
         return (neutral * 0.65 + bright * 0.35).toFloat().coerceIn(0f, 1f)
     }
 
-    fun isCueBall(score: Float, meanValue: Double): Boolean =
-        score.isFinite() && meanValue.isFinite() && score >= 0.74f && meanValue >= 125.0
+    /** fillContrast compares the ball's interior with the surrounding table.
+     * The default preserves callers/tests that only have whole-ball HSV evidence. */
+    fun isCueBall(score: Float, meanValue: Double, fillContrast: Double = Double.POSITIVE_INFINITY): Boolean =
+        score.isFinite() && meanValue.isFinite() && !fillContrast.isNaN() &&
+            score >= 0.74f && meanValue >= 125.0 && fillContrast >= 10.0
 }

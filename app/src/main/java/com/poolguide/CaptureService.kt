@@ -189,7 +189,7 @@ class CaptureService : Service() {
         val cvResult = rawCvResult?.let { raw ->
             val trackedBalls = ballTemporalTracker.update(raw.balls, gridW, gridH)
             val trackedCueBall = trackedBalls.filter {
-                CueBallClassifier.isCueBall(it.whiteScore, it.brightness)
+                CueBallClassifier.isCueBall(it.whiteScore, it.brightness, it.fillContrast)
             }.maxByOrNull { it.whiteScore }
             raw.copy(balls = trackedBalls, cueBall = trackedCueBall)
         } ?: run {

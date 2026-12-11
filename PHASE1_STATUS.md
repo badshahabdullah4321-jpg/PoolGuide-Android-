@@ -4,7 +4,7 @@ Updated: 2026-12-11
 
 ## Research findings and implementation decisions
 
-- The 2018 Yale 8 Ball Pool screen-perception study warns that the game's moving white guide line and hollow target circle can be mistaken for balls. PoolGuide therefore keeps cue-stick confirmation separate from white-ball detection and requires independent shaft/edge evidence before drawing the cue ray.
+- The 2018 Yale 8 Ball Pool screen-perception study warns that the game's moving white guide line and hollow target circle can be mistaken for balls. PoolGuide now rejects Hough-circle candidates whose filled centre matches the surrounding table, and requires independent shaft/edge evidence before drawing the cue ray.
 - The 2023 billiards MOLT paper supports local tracking with appearance and position cues under low-resolution/low-frame-rate conditions. PoolGuide uses a lightweight on-device approximation (predicted local position + appearance-aware global assignment), not a direct copy of MOLT.
 - The 2025 pix2pockets work supports table-marking detection and homography, but its still-image dataset/model does not provide a ready-made moving cue-stick or six-pocket live detector for this mobile game.
 - Android MediaProjection is appropriate for local screen capture; each capture session remains user-consented and foreground-service based.
@@ -16,7 +16,7 @@ Updated: 2026-12-11
 - [x] OpenCV 4.10.0 Android AAR (Apache-2.0), local on-device processing only; native APK ABIs restricted to arm64-v8a and armeabi-v7a.
 - [x] Table-bed candidate detection from grayscale edges, external contours and four-corner polygon geometry. No green-felt threshold is used.
 - [x] Perspective calibration maps the detected playing area into a 2:1 canonical pool-table coordinate space.
-- [x] Hough-circle proposals for visible ball centers/radii; plain-white cue-ball classification uses whole-ball HSV evidence.
+- [x] Hough-circle proposals for visible ball centers/radii; filled-centre contrast against the local table suppresses hollow aiming rings, and plain-white cue-ball classification uses whole-ball HSV evidence.
 - [x] Ball association upgraded from greedy nearest-pair matching to predicted-position, appearance-aware global assignment with bounded smoothing.
 - [x] Pocket confidence now includes dark coverage and compactness/aspect evidence; coordinates are still seeded from six expected rail locations and are not independently confirmed pocket detections.
 - [x] Cue-axis overlay requires agreement between the OpenCV edge-line proposal and a separate shaft-colour/shape trace near the detected cue ball.
@@ -28,7 +28,7 @@ Updated: 2026-12-11
 ## Important limits (do not mark as proven)
 
 - Table corners are still candidates from the largest plausible edge quadrilateral; a full live match with multiple table themes is needed to verify that the chosen quadrilateral is always the playing surface.
-- Hough circles can miss occluded, overlapping or blurred balls; tracking cannot recover a ball that is never detected.
+- Hough circles can miss occluded, overlapping or blurred balls; local fill-contrast suppresses hollow guide rings but cannot resolve every low-contrast ball/table combination.
 - Pocket positions are geometry-seeded with local dark-region evidence, not six independently recognized pocket-hole objects. Theme graphics and rail shadows can affect confidence.
 - Cue-stick detection is an edge-line proposal cross-checked against a shaft-colour/shape trace. A game aiming guide or rail graphic may still resemble the cue; the cross-check reduces but does not eliminate this risk.
 - Shot prediction is simplified 2-D geometry. It does not model spin/English, speed, throw, friction, restitution variations or all multi-cushion outcomes.
