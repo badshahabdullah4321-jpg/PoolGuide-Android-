@@ -48,6 +48,8 @@ class CaptureService : Service() {
         super.onCreate()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification())
+        val cvReady = org.opencv.android.OpenCVLoader.initLocal()
+        getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("vision_engine", if (cvReady) "OpenCV ready" else "OpenCV initialization failed; legacy scan only").apply()
         thread = HandlerThread("PoolGuideCapture").also { it.start() }
         handler = Handler(thread!!.looper)
     }
