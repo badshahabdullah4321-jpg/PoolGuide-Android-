@@ -13,9 +13,10 @@ Updated: 2026-12-11
 - [x] Six pocket positions are seeded from the four table corners and the two long-rail midpoints, then locally adjusted using dark-region centroids and assigned visual-evidence confidence.
 - [x] Cue-stick axis proposals use Hough line segments near the white cue-ball candidate. A segment must terminate near the ball edge, extend away from it, and pass a radial-alignment test; this helps reject a line that starts at the ball centre.
 - [x] Cue-axis direction is temporally stabilized across three consecutive frames with circular-angle averaging and sudden-jump rejection.
+- [x] Visible ball detections are associated across consecutive frames using pixel-space distance and appearance similarity, then position-smoothed; stale tracks expire after missed frames.
 - [x] Live detections are passed to the shot engine. Direct-pocket suggestions require a first-collision match, pocket visual evidence, an in-table ghost-ball position, and an unobstructed object-ball-to-pocket path.
 - [x] Overlay draws the cue direction and available cue-to-ghost-ball / object-ball-to-pocket segments. It clears the old cue ray when the live visual lock is lost.
-- [x] Unit tests cover table homography and inverse mapping, 2:1 geometry, cue-ball white-vs-colour classification, cue-axis temporal stability, live shot geometry and weak-pocket-evidence rejection.
+- [x] Unit tests cover table homography and inverse mapping, 2:1 geometry, cue-ball white-vs-colour classification, ball association/smoothing, cue-axis temporal stability, live shot geometry and weak-pocket-evidence rejection.
 
 ## Important limits (do not mark as proven)
 
