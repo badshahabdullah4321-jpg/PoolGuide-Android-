@@ -15,12 +15,14 @@ class LiveShotEngine {
              pockets:List<TableCalibration.Point>,cueAngleDegrees:Float,gridWidth:Int,gridHeight:Int):Analysis? {
   if(corners.size!=4||balls.size<2||cueIndex !in balls.indices||pockets.size!=6||gridWidth<=0||gridHeight<=0)return null
   val calibration=TableCalibration()
-  if(!calibration.calibrate(corners))return null
+  if(!calibration.calibrate(corners, 2f))return null
   val mapped=balls.map{b->calibration.map(TableCalibration.Point(b.x,b.y))?:return null}
   val cue=mapped[cueIndex]
-  val screenTableWidth=((corners[1].x-corners[0].x)+(corners[2].x-corners[3].x)).let{abs(it)/2f}
+  val yScale = gridHeight.toFloat() / gridWidth.toFloat()
+  fun edgeLength(a:TableCalibration.Point,b:TableCalibration.Point)=sqrt((b.x-a.x)*(b.x-a.x)+( (b.y-a.y)*yScale )*((b.y-a.y)*yScale))
+  val screenTableWidth=(edgeLength(corners[0],corners[1])+edgeLength(corners[3],corners[2]))/2f
   if(screenTableWidth<=1e-4f)return null
-  val radii=balls.map{(it.radius/screenTableWidth).coerceIn(0.002f,0.08f)}
+  val radii=balls.map{(it.radius/screenTableWidth*2f).coerceIn(0.004f,0.12f)}
   val cueBall=ShotPathCalculator.Ball("cue",ShotPathCalculator.Point(cue.x,cue.y),radii[cueIndex])
   val other=mapped.indices.filter{it!=cueIndex}.map{
    ShotPathCalculator.Ball("ball_$it",ShotPathCalculator.Point(mapped[it].x,mapped[it].y),radii[it])
@@ -31,7 +33,7 @@ class LiveShotEngine {
   val mappedNext=calibration.map(TableCalibration.Point(sx,sy))?:return null
   val dx=mappedNext.x-cue.x;val dy=mappedNext.y-cue.y
   val collision=ShotPathCalculator().calculate(cueBall,other,ShotPathCalculator.Point(dx,dy),
-      ShotPathCalculator.TableBounds(0f,0f,1f,1f))
+      ShotPathCalculator.TableBounds(0f,0f,2f,1f))
   val pocketCanonical=pockets.map{calibration.map(it)?:return null}
   val planner=PocketShotPlanner()
   var best:Triple<Int,Int,PocketShotPlanner.DirectPlan>?=null
