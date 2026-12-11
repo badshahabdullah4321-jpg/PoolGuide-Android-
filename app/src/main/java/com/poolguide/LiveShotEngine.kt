@@ -54,7 +54,6 @@ class LiveShotEngine {
   val segments=ArrayList<Segment>()
   val selected=best
   if(selected!=null){
-   val obj=mapped[selected.first]
    val pocket=pocketCanonical[selected.second]
    val ghost=selected.third.ghostBallCenter
    val gs=calibration.unmap(TableCalibration.Point(ghost.x,ghost.y))?:return null
@@ -65,7 +64,7 @@ class LiveShotEngine {
       "Direct pocket candidate selected; idealized 2-D geometry only.")
   }
   if(collision.contactPoint!=null){
-   val cp=screenFromTable.map(collision.contactPoint.x,collision.contactPoint.y)?:return null
+   val cp=calibration.unmap(TableCalibration.Point(collision.contactPoint.x,collision.contactPoint.y))?:return null
    segments.add(Segment(balls[cueIndex].x,balls[cueIndex].y,cp.x,cp.y))
   }
   return Analysis(collision.event.name,collision.targetBallId?.removePrefix("ball_")?.toIntOrNull(),
