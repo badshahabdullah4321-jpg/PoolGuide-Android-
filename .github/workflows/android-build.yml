@@ -1,4 +1,7 @@
 name: Android debug APK
+concurrency:
+  group: poolguide-android-${{ github.ref }}
+  cancel-in-progress: true
 on:
   push:
     branches: [main]
