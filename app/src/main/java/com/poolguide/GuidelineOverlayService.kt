@@ -93,11 +93,11 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            if (!valid) return
+            if (!valid && segments.isEmpty()) return
             val startX = x * width
             val startY = y * height
             val magnitude = kotlin.math.sqrt(dx * dx + dy * dy)
-            if (magnitude < 0.001f) return
+            if (valid && magnitude >= 0.001f) {
             // CaptureService expresses both direction components in a common
             // screen-width coordinate system. Convert to physical pixels before
             // drawing so landscape and portrait overlays preserve the true angle.
@@ -117,6 +117,7 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
             canvas.drawLine(startX, startY, endX, endY, paint)
             paint.style = Paint.Style.FILL
             canvas.drawCircle(startX, startY, 10f, paint)
+            }
             paint.color = 0xFF40C4FF.toInt()
             paint.strokeWidth = 4f
             paint.style = Paint.Style.STROKE
