@@ -230,21 +230,30 @@ class CaptureService : Service() {
             // Check how much of a ball-sized circular area around this component
             // is neutral white. A solid-white cue ball should score higher than
             // the partial white stripe/highlight on a coloured object ball.
-            val ballRadius = ((boxW + boxH) / 4f).coerceIn(3f, 7f)
-            var diskWhite = 0
-            var diskTotal = 0
-            val radiusSquared = ballRadius * ballRadius
-            for (oy in -7..7) for (ox in -7..7) {
-                if (ox * ox + oy * oy > radiusSquared) continue
-                val sx = (gridCenterX + ox).toInt()
-                val sy = (gridCenterY + oy).toInt()
-                if (sx in 0 until gridW && sy in 0 until gridH) {
-                    diskTotal++
-                    if (white[sy * gridW + sx]) diskWhite++
+            // Measure a complete ball-sized disk at several plausible radii.
+            // A small white stripe/highlight may form a compact component, but it
+            // should not fill most of the surrounding circular area like the plain
+            // white cue ball. Multi-scale sampling tolerates different UI scales.
+            var whiteCoverage = 0f
+            for (ballRadius in 5..10) {
+                var diskWhite = 0
+                var diskTotal = 0
+                val radiusSquared = ballRadius * ballRadius
+                for (oy in -10..10) for (ox in -10..10) {
+                    if (ox * ox + oy * oy > radiusSquared) continue
+                    val sx = (gridCenterX + ox).toInt()
+                    val sy = (gridCenterY + oy).toInt()
+                    if (sx in 0 until gridW && sy in 0 until gridH) {
+                        diskTotal++
+                        if (white[sy * gridW + sx]) diskWhite++
+                    }
+                }
+                if (diskTotal > 0) {
+                    whiteCoverage = max(whiteCoverage, diskWhite.toFloat() / diskTotal)
                 }
             }
-            val whiteCoverage = if (diskTotal == 0) 0f else diskWhite.toFloat() / diskTotal
-            if (whiteCoverage < 0.18f) continue
+            // Reject small white highlights and UI fragments more aggressively.
+            if (whiteCoverage < 0.38f) continue
 
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
@@ -255,8 +264,8 @@ class CaptureService : Service() {
             val sizeGrid = (boxW + boxH) / 2f
             val sizeScore = (1f - kotlin.math.abs(sizeGrid - 8.5f) / 8.5f).coerceIn(0f, 1f)
             val solidWhiteScore = ((whiteCoverage - 0.18f) / 0.62f).coerceIn(0f, 1f)
-            val candidateScore = shapeScore * 0.30f + fillScore * 0.20f +
-                sizeScore * 0.15f + solidWhiteScore * 0.35f
+            val candidateScore = shapeScore * 0.20f + fillScore * 0.10f +
+                sizeScore * 0.10f + solidWhiteScore * 0.60f
             candidates.add(centerX to centerY)
             candidateGridCenters.add(gridCenterX to gridCenterY)
             candidateScores.add(candidateScore)
@@ -307,7 +316,8 @@ class CaptureService : Service() {
                 (proposal.buttGridY * step / width).coerceIn(0f, 1f)
             )
             val estimate = cueDirectionTracker.update(ballPoint, butt)
-            if (estimate != null && proposal.confidence >= 0.48f) {
+            if (estimate != null && proposal.confidence >= 0.60f &&
+                candidateWhiteCoverage.getOrNull(bestIndex)?.let { it >= 0.52f } == true) {
                 val previousAngle = lastCueAngle
                 val delta = if (previousAngle == null) 180f else
                     kotlin.math.abs(((estimate.angleDegrees - previousAngle + 540f) % 360f) - 180f)
@@ -331,7 +341,7 @@ class CaptureService : Service() {
                 lastCueAngle = null
                 stableCueFrames = 0
                 getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
-                directionLine = "Cue-shaft proposal too weak; waiting for a clearer line."
+                directionLine = "Cue-shaft proposal or white-ball confidence too weak; waiting for a clearer line."
             }
         } else {
             cueDirectionTracker.reset()
