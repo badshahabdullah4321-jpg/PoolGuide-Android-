@@ -4,6 +4,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.hypot
 
 /** Bridges live OpenCV detections into the existing 2-D collision and pocket geometry. */
 class LiveShotEngine {
@@ -12,8 +13,9 @@ class LiveShotEngine {
  data class Analysis(val event:String,val targetBall:Int?,val pocket:Int?,val segments:List<Segment>,val note:String)
 
  fun analyze(corners:List<TableCalibration.Point>,balls:List<ScreenBall>,cueIndex:Int,
-             pockets:List<TableCalibration.Point>,cueAngleDegrees:Float,gridWidth:Int,gridHeight:Int):Analysis? {
-  if(corners.size!=4||balls.size<2||cueIndex !in balls.indices||pockets.size!=6||gridWidth<=0||gridHeight<=0)return null
+             pockets:List<TableCalibration.Point>,cueAngleDegrees:Float,gridWidth:Int,gridHeight:Int,
+             pocketConfidence:List<Float> = List(6){1f}):Analysis? {
+  if(corners.size!=4||balls.size<2||cueIndex !in balls.indices||pockets.size!=6||pocketConfidence.size!=6||gridWidth<=0||gridHeight<=0)return null
   val calibration=TableCalibration()
   if(!calibration.calibrate(corners, 2f))return null
   val mapped=balls.map{b->calibration.map(TableCalibration.Point(b.x,b.y))?:return null}
@@ -39,14 +41,30 @@ class LiveShotEngine {
   var best:Triple<Int,Int,PocketShotPlanner.DirectPlan>?=null
   var bestScore=Float.POSITIVE_INFINITY
   for(ballIndex in mapped.indices){
-   if(ballIndex==cueIndex)continue
+   if(ballIndex==cueIndex||collision.targetBallId!="ball_$ballIndex")continue
    val objectBall=PocketShotPlanner.Ball(PocketShotPlanner.Point(mapped[ballIndex].x,mapped[ballIndex].y),radii[ballIndex])
    val cueGeom=PocketShotPlanner.Ball(PocketShotPlanner.Point(cue.x,cue.y),radii[cueIndex])
    for(pi in pocketCanonical.indices){
+    if(pocketConfidence[pi] < 0.18f)continue
     val p=pocketCanonical[pi]
     val plan=planner.directPocketPlan(objectBall,cueGeom,
        PocketShotPlanner.Pocket(PocketShotPlanner.Point(p.x,p.y),radii[ballIndex]*1.8f))?:continue
-    val vx=plan.ghostBallCenter.x-cue.x;val vy=plan.ghostBallCenter.y-cue.y
+    val ghost=plan.ghostBallCenter
+    if(ghost.x !in radii[cueIndex]..(2f-radii[cueIndex]) || ghost.y !in radii[cueIndex]..(1f-radii[cueIndex]))continue
+    val pathX=p.x-mapped[ballIndex].x;val pathY=p.y-mapped[ballIndex].y
+    val pathLength2=pathX*pathX+pathY*pathY
+    if(pathLength2<=1e-8f)continue
+    val blocked=mapped.indices.any{j->
+     if(j==cueIndex||j==ballIndex)false else{
+      val ox=mapped[j].x-mapped[ballIndex].x;val oy=mapped[j].y-mapped[ballIndex].y
+      val t=((ox*pathX+oy*pathY)/pathLength2).coerceIn(0f,1f)
+      val px=mapped[ballIndex].x+t*pathX;val py=mapped[ballIndex].y+t*pathY
+      val clearance=radii[j]+radii[ballIndex]*0.8f
+      hypot((mapped[j].x-px).toDouble(),(mapped[j].y-py).toDouble())<clearance
+     }
+    }
+    if(blocked)continue
+    val vx=ghost.x-cue.x;val vy=ghost.y-cue.y
     val length=sqrt(vx*vx+vy*vy);if(length<=1e-5f)continue
     val alignment=(vx/length*dx+vy/length*dy)/sqrt(dx*dx+dy*dy).coerceAtLeast(1e-6f)
     val score=(1f-alignment)*4f+length
