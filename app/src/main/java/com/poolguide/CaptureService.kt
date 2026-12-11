@@ -39,6 +39,8 @@ class CaptureService : Service() {
     private val processing = AtomicBoolean(false)
     private var lastFrameAt = 0L
     private var startHandled = false
+    private val cueShaftDetector = CueShaftDetector()
+    private val cueDirectionTracker = CueDirectionTracker()
 
     override fun onCreate() {
         super.onCreate()
@@ -149,6 +151,7 @@ class CaptureService : Service() {
         val gridH = (height + step - 1) / step
         val white = BooleanArray(gridW * gridH)
         val green = BooleanArray(gridW * gridH)
+        val shaft = BooleanArray(gridW * gridH)
 
         for (gy in 0 until gridH) {
             val py = min(height - 1, gy * step + step / 2)
@@ -164,6 +167,9 @@ class CaptureService : Service() {
                 val brightest = max(r, max(g, b))
                 val darkest = min(r, min(g, b))
                 white[idx] = r >= 185 && g >= 185 && b >= 175 && brightest - darkest <= 55
+                val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
+                val neutralShaft = brightest in 85..205 && brightest - darkest <= 34
+                shaft[idx] = !green[idx] && !white[idx] && (woodTone || neutralShaft)
             }
         }
         // Estimate the playable table region from the green-felt pixels.
@@ -186,6 +192,7 @@ class CaptureService : Service() {
         val visited = BooleanArray(gridW * gridH)
         val queue = ArrayDeque<Int>()
         val candidates = ArrayList<Pair<Float, Float>>()
+        val candidateGridCenters = ArrayList<Pair<Float, Float>>()
         for (start in white.indices) {
             if (!white[start] || visited[start]) continue
             visited[start] = true
@@ -251,12 +258,30 @@ class CaptureService : Service() {
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
             candidates.add(centerX to centerY)
+            candidateGridCenters.add(gridCenterX to gridCenterY)
         }
 
         val sorted = candidates.sortedBy { it.second }.take(12)
         val positions = sorted.mapIndexed { index, p ->
             "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
         }
+        val directionLines = ArrayList<String>()
+        for (i in candidates.indices) {
+            val ball = candidates[i]
+            val gridPoint = candidateGridCenters[i]
+            val proposal = cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
+            if (proposal != null) {
+                val butt = CueDirectionTracker.Point(
+                    (proposal.buttGridX * step / width).coerceIn(0f, 1f),
+                    (proposal.buttGridY * step / height).coerceIn(0f, 1f)
+                )
+                val estimate = cueDirectionTracker.update(CueDirectionTracker.Point(ball.first, ball.second), butt)
+                if (estimate != null) {
+                    directionLines.add("Experimental cue direction: ${estimate.angleDegrees.toInt()}° (line score ${(proposal.confidence * 100).toInt()}%; not confirmed)")
+                }
+            }
+        }
+        if (directionLines.isEmpty()) cueDirectionTracker.reset()
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
         } else {
