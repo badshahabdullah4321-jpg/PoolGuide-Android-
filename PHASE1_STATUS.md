@@ -22,9 +22,11 @@
 - [x] Initial 2-D shot-path calculator: first ball collision or cushion contact.
 - [x] Initial equal-mass, frictionless collision direction approximation.
 - [x] Unit tests for straight collision, missed-ball cushion contact, direction normalization and invalid zero direction.
-- [ ] Add multi-cushion bank-shot paths and pocket targeting.
+- [x] Add direct pocket aiming via ghost-ball contact point.
+- [x] Add one-cushion bank-shot reflection and cushion intersection geometry.
+- [ ] Add multi-cushion bank-shot paths.
 - [ ] Connect detected ball centers and tracked cue direction to the geometry engine.
 - [ ] Validate path predictions against actual gameplay and tune table/ball geometry.
 
 ## Completion rules
-Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 is an initial geometry engine, not yet an in-app visual guideline overlay or a complete spin/friction simulation. The app does not control gameplay.
+Phases 1 and 2 are not declared complete until cue-ball identity and cue-stick direction are verified on the user's real device in gameplay. CI passing proves source tests and APK compilation only; it does not prove live visual accuracy. Phase 3 now includes initial collision, direct-pocket and one-cushion bank geometry with synthetic unit tests; it is not yet connected to live detections, an in-app visual guideline overlay, or a complete spin/friction simulation. The app does not control gameplay.
