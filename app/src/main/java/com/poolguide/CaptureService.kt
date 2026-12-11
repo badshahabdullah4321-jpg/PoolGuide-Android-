@@ -192,6 +192,16 @@ class CaptureService : Service() {
             cueLineTemporalTracker.reset()
             null
         }
+        if (stableCvCueLine != null && cvResult?.cueBall != null) {
+            val radians = Math.toRadians(stableCvCueLine.angleDegrees.toDouble())
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putBoolean("overlay_valid", true)
+                .putFloat("overlay_x", cvResult.cueBall.center.x)
+                .putFloat("overlay_y", cvResult.cueBall.center.y)
+                .putFloat("overlay_dx", kotlin.math.cos(radians).toFloat())
+                .putFloat("overlay_dy", (kotlin.math.sin(radians) * gridH.toFloat() / gridW.toFloat()).toFloat())
+                .apply()
+        }
         val liveShot = if (cvResult != null && stableCvCueLine != null && cvResult.cueBall != null) {
             val cueIndex = cvResult.balls.indexOf(cvResult.cueBall)
             liveShotEngine.analyze(
