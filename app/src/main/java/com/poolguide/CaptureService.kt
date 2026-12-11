@@ -193,6 +193,7 @@ class CaptureService : Service() {
         val queue = ArrayDeque<Int>()
         val candidates = ArrayList<Pair<Float, Float>>()
         val candidateGridCenters = ArrayList<Pair<Float, Float>>()
+        val candidateScores = ArrayList<Float>()
         for (start in white.indices) {
             if (!white[start] || visited[start]) continue
             visited[start] = true
@@ -257,26 +258,32 @@ class CaptureService : Service() {
 
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
+            // Rank compact, near-circular, bright-neutral components surrounded by felt.
+            // This selects the best cue-ball candidate; it is not proof of ball identity.
+            val shapeScore = (1f - kotlin.math.abs(1f - ratio) / 0.8f).coerceIn(0f, 1f)
+            val fillScore = ((fillRatio - 0.12f) / 0.48f).coerceIn(0f, 1f)
+            val feltScore = ((feltRatio - 0.16f) / 0.50f).coerceIn(0f, 1f)
+            val sizeGrid = (boxW + boxH) / 2f
+            val sizeScore = (1f - kotlin.math.abs(sizeGrid - 8.5f) / 8.5f).coerceIn(0f, 1f)
+            val candidateScore = shapeScore * 0.35f + fillScore * 0.25f +
+                feltScore * 0.25f + sizeScore * 0.15f
             candidates.add(centerX to centerY)
             candidateGridCenters.add(gridCenterX to gridCenterY)
+            candidateScores.add(candidateScore)
         }
 
         val sorted = candidates.sortedBy { it.second }.take(12)
         val positions = sorted.mapIndexed { index, p ->
             "${index + 1}: x=${(p.first * 100).toInt()}%, y=${(p.second * 100).toInt()}%"
         }
-        // Track the strongest shaft proposal for this frame. Keep the tracker alive
-        // across frames so small pixel fluctuations are smoothed over time.
-        var bestIndex = -1
-        var bestProposal: CueShaftDetector.Proposal? = null
-        for (i in candidates.indices) {
-            val gridPoint = candidateGridCenters[i]
-            val proposal = cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
-            if (proposal != null && (bestProposal == null || proposal.confidence > bestProposal!!.confidence)) {
-                bestIndex = i
-                bestProposal = proposal
-            }
-        }
+        // Select the strongest cue-ball candidate first, then search for a shaft
+        // only from that point. This avoids attaching a direction to a reflection
+        // on a different ball when several bright components are present.
+        val bestIndex = candidateScores.indices.maxByOrNull { candidateScores[it] } ?: -1
+        val bestProposal: CueShaftDetector.Proposal? = if (bestIndex >= 0) {
+            val gridPoint = candidateGridCenters[bestIndex]
+            cueShaftDetector.detect(shaft, gridW, gridH, gridPoint.first, gridPoint.second)
+        } else null
         var directionLine: String? = null
         if (bestIndex >= 0 && bestProposal != null) {
             val ball = candidates[bestIndex]
@@ -301,7 +308,7 @@ class CaptureService : Service() {
         return if (positions.isEmpty()) {
             "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection currently looks for bright white balls on green felt."
         } else {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nCandidates are not yet confirmed as the cue ball." + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (shape score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
     }
 
