@@ -42,6 +42,7 @@ class CaptureService : Service() {
     private val openCvVision = OpenCvTableVision()
     private val liveShotEngine = LiveShotEngine()
     private val cueLineTemporalTracker = CueLineTemporalTracker()
+    private val ballTemporalTracker = BallTemporalTracker()
     private val cueShaftDetector = CueShaftDetector()
     private val cueDirectionTracker = CueDirectionTracker()
     private var lastCueAngle: Float? = null
@@ -185,7 +186,17 @@ class CaptureService : Service() {
                 shaft[idx] = !white[idx] && (woodTone || neutralShaft)
             }
         }
-        val cvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
+        val rawCvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
+        val cvResult = rawCvResult?.let { raw ->
+            val trackedBalls = ballTemporalTracker.update(raw.balls, gridW, gridH)
+            val trackedCueBall = trackedBalls.filter {
+                CueBallClassifier.isCueBall(it.whiteScore, it.brightness)
+            }.maxByOrNull { it.whiteScore }
+            raw.copy(balls = trackedBalls, cueBall = trackedCueBall)
+        } ?: run {
+            ballTemporalTracker.reset()
+            null
+        }
         val stableCvCueLine = if (cvResult?.cueLineAngle != null) {
             cueLineTemporalTracker.update(cvResult.cueLineAngle.toFloat(), cvResult.cueLineConfidence)
         } else {
