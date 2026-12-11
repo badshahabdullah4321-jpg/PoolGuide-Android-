@@ -39,6 +39,7 @@ class CaptureService : Service() {
     private val processing = AtomicBoolean(false)
     private var lastFrameAt = 0L
     private var startHandled = false
+    private val openCvVision = OpenCvTableVision()
     private val cueShaftDetector = CueShaftDetector()
     private val cueDirectionTracker = CueDirectionTracker()
     private var lastCueAngle: Float? = null
@@ -155,6 +156,7 @@ class CaptureService : Service() {
         val gridH = (height + step - 1) / step
         val white = BooleanArray(gridW * gridH)
         val shaft = BooleanArray(gridW * gridH)
+        val rgbaFrame = ByteArray(gridW * gridH * 4)
 
         for (gy in 0 until gridH) {
             val py = min(height - 1, gy * step + step / 2)
@@ -166,6 +168,11 @@ class CaptureService : Service() {
                 val g = buffer.get(offset + 1).toInt() and 255
                 val b = buffer.get(offset + 2).toInt() and 255
                 val idx = gy * gridW + gx
+                val rgbaOffset = idx * 4
+                rgbaFrame[rgbaOffset] = r.toByte()
+                rgbaFrame[rgbaOffset + 1] = g.toByte()
+                rgbaFrame[rgbaOffset + 2] = b.toByte()
+                rgbaFrame[rgbaOffset + 3] = 0xFF.toByte()
                 val brightest = max(r, max(g, b))
                 val darkest = min(r, min(g, b))
                 // Cue-ball pixels are close to neutral white. A tighter colour spread
@@ -175,6 +182,13 @@ class CaptureService : Service() {
                 val neutralShaft = brightest in 85..205 && brightest - darkest <= 34
                 shaft[idx] = !white[idx] && (woodTone || neutralShaft)
             }
+        }
+        val cvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
+        val cvSummary = when {
+            cvResult == null -> "OpenCV table: not confidently localized; legacy scan only."
+            else -> "OpenCV table: 4-corner candidate; object-ball circles: \${cvResult.balls.size}; " +
+                "pocket points: 6 estimated from rails (not independently confirmed)." +
+                (cvResult.cueBall?.let { " Brightest ball candidate: x=\${(it.center.x*100).toInt()}%, y=\${(it.center.y*100).toInt()}%." } ?: " Cue-ball circle not confirmed.")
         }
         // Do not assume a green table: candidate filtering below uses ball geometry
         // and solid-white coverage, regardless of the felt/table theme.
@@ -259,6 +273,7 @@ class CaptureService : Service() {
 
             val centerX = (sumX.toFloat() / count * step / width).coerceIn(0f, 1f)
             val centerY = (sumY.toFloat() / count * step / height).coerceIn(0f, 1f)
+            if (cvResult != null && !openCvVision.containsNormalized(cvResult.corners, centerX, centerY)) continue
             // Suppress obvious HUD/status-bar candidates outside the central gameplay band.
             // This is a conservative screen-space gate, NOT table-boundary detection.
             if (!CandidateScreenGate.isInsideGameplayBand(centerX, centerY)) continue
@@ -358,9 +373,9 @@ class CaptureService : Service() {
             getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
         }
         return if (positions.isEmpty()) {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
+            "Live frame OK (\${width}x\${height})\nWhite-ball candidates: 0\n\${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
         } else {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
+            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + "\n\n$cvSummary" + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
     }
 
