@@ -175,7 +175,9 @@ class CaptureService : Service() {
     private data class FrameSample(
         val width: Int, val height: Int, val gridWidth: Int, val gridHeight: Int,
         val rgba: ByteArray, val sampled: Int, val minChannel: Int, val maxChannel: Int,
-        val minAlpha: Int, val maxAlpha: Int, val formatSummary: String
+        val minAlpha: Int, val maxAlpha: Int, val formatSummary: String,
+        val rawYMin: Int, val rawYMax: Int, val rawUMin: Int, val rawUMax: Int,
+        val rawVMin: Int, val rawVMax: Int
     )
 
     private fun createCaptureReader(width: Int, height: Int, format: Int): ImageReader {
@@ -285,6 +287,12 @@ class CaptureService : Service() {
         var maxChannel = 0
         var minAlpha = 255
         var maxAlpha = 0
+        var rawYMin = 255
+        var rawYMax = 0
+        var rawUMin = 255
+        var rawUMax = 0
+        var rawVMin = 255
+        var rawVMax = 0
         val formatSummary: String
 
         if (image.format == PixelFormat.RGBA_8888) {
@@ -334,9 +342,13 @@ class CaptureService : Service() {
                     val ui = uBase + (y / 2) * uRow + (x / 2) * uPixel
                     val vi = vBase + (y / 2) * vRow + (x / 2) * vPixel
                     if (yi < yBase || yi >= yLimit || ui < uBase || ui >= uLimit || vi < vBase || vi >= vLimit) continue
-                    val packed = FramePixelConverter.yuvToRgbPacked(
-                        yb.get(yi).toInt() and 255, ub.get(ui).toInt() and 255, vb.get(vi).toInt() and 255
-                    )
+                    val yy = yb.get(yi).toInt() and 255
+                    val uu = ub.get(ui).toInt() and 255
+                    val vv = vb.get(vi).toInt() and 255
+                    rawYMin = min(rawYMin, yy); rawYMax = max(rawYMax, yy)
+                    rawUMin = min(rawUMin, uu); rawUMax = max(rawUMax, uu)
+                    rawVMin = min(rawVMin, vv); rawVMax = max(rawVMax, vv)
+                    val packed = FramePixelConverter.yuvToRgbPacked(yy, uu, vv)
                     val r = (packed shr 16) and 255
                     val g = (packed shr 8) and 255
                     val b = packed and 255
@@ -351,14 +363,22 @@ class CaptureService : Service() {
         } else {
             throw UnsupportedOperationException("Unexpected Image format: ${formatName(image.format)}")
         }
+        val rawSummary = if (format == ImageFormat.YUV_420_888) {
+            " rawYUV=Y(${if (sampled == 0) 0 else rawYMin}..${rawYMax}),U(${if (sampled == 0) 0 else rawUMin}..${rawUMax}),V(${if (sampled == 0) 0 else rawVMin}..${rawVMax})"
+        } else ""
         return FrameSample(width, height, gridW, gridH, rgba, sampled,
-            if (sampled == 0) 0 else minChannel, maxChannel, minAlpha, maxAlpha, formatSummary)
+            if (sampled == 0) 0 else minChannel, maxChannel, minAlpha, maxAlpha,
+            formatSummary + rawSummary,
+            if (sampled == 0 || format != ImageFormat.YUV_420_888) 0 else rawYMin,
+            rawYMax, rawUMin, rawUMax, rawVMin, rawVMax)
     }
 
     // Detect compact, near-circular solid-white regions independently of table colour.
     private fun detectWhiteBallCandidates(image: Image): String {
         val sample = sampleImage(image)
-        lastFrameBlank = sample.sampled == 0 || sample.maxChannel == 0
+        val allZeroYuvPlanes = image.format == ImageFormat.YUV_420_888 &&
+            sample.rawYMax == 0 && sample.rawUMax == 0 && sample.rawVMax == 0
+        lastFrameBlank = sample.sampled == 0 || sample.maxChannel == 0 || allZeroYuvPlanes
         val width = sample.width
         val height = sample.height
         val gridW = sample.gridWidth
