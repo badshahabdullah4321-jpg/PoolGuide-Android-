@@ -127,7 +127,9 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == "last_result" || key == "capture_running" || key == "service_state" ||\n            key == "overlay_service_running" || key == "overlay_window_attached" ||\n            key == "overlay_service_error" || key == "overlay_service_state" || key == "overlay_requested") showLatestResult()
+        if (key == "last_result" || key == "capture_running" || key == "service_state" ||
+            key == "overlay_service_running" || key == "overlay_window_attached" ||
+            key == "overlay_service_error" || key == "overlay_service_state" || key == "overlay_requested") showLatestResult()
     }
 
     private fun showLatestResult() {
