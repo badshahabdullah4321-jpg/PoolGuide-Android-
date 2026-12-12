@@ -115,6 +115,58 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
     }
 
+    @Deprecated("Deprecated in Android API; retained for compatibility with the current Activity flow")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            requestOverlay -> {
+                if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+                    prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
+                    if (enableGuidelineOverlay()) requestScreenCapture()
+                } else {
+                    prefs.edit().putBoolean("capture_after_overlay_permission", false)
+                        .putBoolean("capture_running", false)
+                        .putString("service_state", "Overlay permission was not granted.")
+                        .putString("last_result", "Detection did not start: allow Display over other apps, then tap Start detection again.")
+                        .apply()
+                    showLatestResult()
+                }
+            }
+            requestCapture -> {
+                if (resultCode == RESULT_OK && data != null) {
+                    prefs.edit()
+                        .putBoolean("capture_running", false)
+                        .putBoolean("overlay_valid", false)
+                        .putString("service_state", "Starting screen capture service…")
+                        .putString("last_result", "Screen capture permission granted; starting frame capture.")
+                        .apply()
+                    val serviceIntent = Intent(this, CaptureService::class.java).apply {
+                        putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
+                        putExtra(CaptureService.EXTRA_RESULT_DATA, data)
+                    }
+                    try {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(serviceIntent)
+                        else startService(serviceIntent)
+                    } catch (e: Exception) {
+                        prefs.edit()
+                            .putBoolean("capture_running", false)
+                            .putString("service_state", "Capture service could not start.")
+                            .putString("last_result", "Capture startup failed: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                            .apply()
+                        showLatestResult()
+                    }
+                } else {
+                    prefs.edit()
+                        .putBoolean("capture_running", false)
+                        .putString("service_state", "Screen capture permission was not granted.")
+                        .putString("last_result", "Detection did not start: approve Android screen capture and tap Start detection again.")
+                        .apply()
+                    showLatestResult()
+                }
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         prefs.registerOnSharedPreferenceChangeListener(this)
