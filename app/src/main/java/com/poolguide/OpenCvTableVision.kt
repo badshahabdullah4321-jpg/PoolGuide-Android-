@@ -52,7 +52,9 @@ class OpenCvTableVision {
    }
    edges.copyTo(input)
    val contours=ArrayList<MatOfPoint>();Imgproc.findContours(input,contours,hierarchy,Imgproc.RETR_LIST,Imgproc.CHAIN_APPROX_SIMPLE)
-   val quad=findQuad(contours,w,h)
+   val contourQuad=findQuad(contours,w,h)
+   val quad=contourQuad ?: findQuadFromLines(edges,w,h)
+   if(contourQuad==null && quad!=null) lastQuadDiagnostic="Contour fallback: table estimated from four supported rail lines"
    if(quad==null){
     val mm=Core.minMaxLoc(gray)
     lastFailureReason=lastQuadDiagnostic+"; edge pixels="+edgePixels+"; grayscale="+mm.minVal.toInt()+".."+mm.maxVal.toInt()
@@ -226,6 +228,82 @@ class OpenCvTableVision {
    "No table quadrilateral (contours=${cs.size}, largest edge area=${(largestArea/(w.toDouble()*h)*100).toInt()}%, plausible-size quads=$sizeCandidates)"
    else ""
   return best
+ }
+
+ /** Fallback for gameplay frames where rails are visible as separate line segments
+  * but do not form one closed contour. Four supported rail lines are intersected;
+  * geometry remains bounded and the temporal gate still has to confirm stability. */
+ private fun findQuadFromLines(edges:Mat,w:Int,h:Int):List<Point>?{
+  data class Rail(val a:Double,val b:Double,val c:Double,val angle:Double,val length:Double)
+  data class PairRails(val first:Rail,val second:Rail,val separation:Double,val support:Double)
+  val raw=Mat()
+  try{
+   Imgproc.HoughLinesP(edges,raw,1.0,Math.PI/180.0,35,
+    max(24.0,min(w,h)*0.13),max(6.0,min(w,h)*0.035))
+   val rails=ArrayList<Rail>()
+   for(i in 0 until raw.rows()){
+    val v=raw.get(i,0)?:continue
+    if(v.size<4)continue
+    val dx=v[2]-v[0];val dy=v[3]-v[1];val length=hypot(dx,dy)
+    if(length<min(w,h)*0.13)continue
+    var a=dy/length;var b=-dx/length;var c=-(a*v[0]+b*v[1])
+    if(a<0.0||(abs(a)<1e-9&&b<0.0)){a=-a;b=-b;c=-c}
+    var angle=atan2(-a,b)
+    while(angle<0.0)angle+=Math.PI
+    while(angle>=Math.PI)angle-=Math.PI
+    rails.add(Rail(a,b,c,angle,length))
+   }
+   val selected=rails.sortedByDescending{it.length}.take(28)
+   if(selected.size<4)return null
+   val pairs=ArrayList<PairRails>()
+   for(i in 0 until selected.size)for(j in i+1 until selected.size){
+    val x=selected[i];val y=selected[j]
+    val delta=abs(x.angle-y.angle).let{min(it,Math.PI-it)}
+    if(delta>Math.toRadians(12.0))continue
+    val separation=abs(x.c-y.c)
+    if(separation<min(w,h)*0.10)continue
+    pairs.add(PairRails(x,y,separation,min(x.length,y.length)))
+   }
+   if(pairs.size<2)return null
+   var best:List<Point>?=null;var bestScore=Double.NEGATIVE_INFINITY
+   for(i in 0 until pairs.size)for(j in i+1 until pairs.size){
+    val p=pairs[i];val q=pairs[j]
+    if(p.first===q.first||p.first===q.second||p.second===q.first||p.second===q.second)continue
+    val angle=abs(p.first.angle-q.first.angle).let{min(it,Math.PI-it)}
+    if(angle !in Math.toRadians(55.0)..Math.toRadians(125.0))continue
+    fun intersect(r1:Rail,r2:Rail):Point?{
+     val det=r1.a*r2.b-r2.a*r1.b
+     if(abs(det)<1e-6)return null
+     val x=(r1.b*r2.c-r2.b*r1.c)/det
+     val y=(r2.a*r1.c-r1.a*r2.c)/det
+     if(!x.isFinite()||!y.isFinite())return null
+     return Point(x,y)
+    }
+    val pts=listOf(
+     intersect(p.first,q.first),intersect(p.first,q.second),
+     intersect(p.second,q.second),intersect(p.second,q.first)
+    )
+    if(pts.any{it==null})continue
+    var quad=order(pts.filterNotNull())
+    if(!convex(quad))continue
+    if(quad.any{it.x < -w*.04||it.x>w*1.04||it.y < -h*.04||it.y>h*1.04})continue
+    val area=abs(Imgproc.contourArea(MatOfPoint(*quad.toTypedArray())))
+    if(area<w.toDouble()*h*.035||area>w.toDouble()*h*.94)continue
+    val widths=listOf(dist(quad[0],quad[1]),dist(quad[3],quad[2]))
+    val heights=listOf(dist(quad[0],quad[3]),dist(quad[1],quad[2]))
+    val longSide=max(widths.average(),heights.average())
+    val shortSide=min(widths.average(),heights.average())
+    if(longSide<min(w,h)*0.24||shortSide<min(w,h)*0.09)continue
+    val ratio=longSide/max(1.0,shortSide)
+    if(ratio !in 1.20..3.60)continue
+    val frameCoverage=(area/(w.toDouble()*h)).coerceIn(0.0,1.0)
+    val lineSupport=((p.first.length+p.second.length+q.first.length+q.second.length)/(2.0*(longSide+shortSide))).coerceIn(0.0,1.0)
+    val ratioPrior=(1.0-abs(ratio-2.0)/2.0).coerceIn(0.0,1.0)
+    val score=frameCoverage*(0.55+0.30*lineSupport+0.15*ratioPrior)
+    if(score>bestScore){bestScore=score;best=quad}
+   }
+   return best
+  }finally{raw.release()}
  }
  private fun order(p:List<Point>):List<Point>{
   val cx=p.map{it.x}.average();val cy=p.map{it.y}.average();val s=p.sortedBy{atan2(it.y-cy,it.x-cx)}
