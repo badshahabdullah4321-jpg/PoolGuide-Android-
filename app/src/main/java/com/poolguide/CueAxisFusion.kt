@@ -20,10 +20,15 @@ object CueAxisFusion {
             !edgeConfidence.isFinite() || !shaftConfidence.isFinite() ||
             edgeConfidence !in 0f..1f || shaftConfidence !in 0f..1f || edgeConfidence < 0.55f || shaftConfidence < 0.55f) return null
 
-        val edge = normalize(edgeAngleDegrees)
+        var edge = normalize(edgeAngleDegrees)
         val shaft = normalize(shaftAngleDegrees)
-        val difference = kotlin.math.abs(((edge - shaft + 540f) % 360f) - 180f)
-        if (difference > maxDisagreementDegrees) return null
+        fun distance(a: Float, b: Float) =
+            kotlin.math.abs(((a - b + 540f) % 360f) - 180f)
+        // Hough segments are axes: their endpoint order can point either way.
+        // The shaft trace supplies the physical butt-to-ball direction, so flip
+        // an opposite edge vector before comparing and fusing the two signals.
+        if (distance(edge, shaft) > 90f) edge = normalize(edge + 180f)
+        if (distance(edge, shaft) > maxDisagreementDegrees) return null
 
         val ew = edgeConfidence.coerceAtLeast(0.01f).toDouble()
         val sw = shaftConfidence.coerceAtLeast(0.01f).toDouble()
