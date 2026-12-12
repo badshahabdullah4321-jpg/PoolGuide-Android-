@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
-import android.media.projection.MediaProjectionConfig
 import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
@@ -28,21 +27,18 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }
         status = TextView(this).apply {
             textSize = 17f
-            text = "PoolGuide Phase 1\nReady. Start live detection and allow capture of the entire display so the game remains visible to PoolGuide."
+            text = "PoolGuide Phase 1\nReady. Tap Start live detection, then choose 8 Ball Pool in Android screen-sharing picker. If app selection is unavailable, choose the entire screen."
         }
         val start = Button(this).apply {
             text = "Start live detection"
             setOnClickListener {
                 prefs.edit().putString("last_result", "Permission requested. Waiting for Android screen-capture approval…").apply()
                 val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                // The live guide must see the game even after PoolGuide leaves the foreground.
-                // Android 14+ otherwise lets the user choose a single app window, which can
-                // result in PoolGuide capturing its own window instead of the game.
-                val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                } else {
-                    manager.createScreenCaptureIntent()
-                }
+                // Use Android's user-choice picker. Do not force the default display:
+                // on Android 14+ that bypasses app selection and captures the whole display.
+                // The user can select 8 Ball Pool so capture follows the game when PoolGuide
+                // moves to the background.
+                val captureIntent = manager.createScreenCaptureIntent()
                 startActivityForResult(captureIntent, requestCapture)
             }
         }
