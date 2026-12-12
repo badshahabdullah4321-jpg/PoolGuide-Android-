@@ -22,11 +22,12 @@ class OpenCvTableVision {
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   lastFailureReason=""
   if(w<64||h<64||bytes.size!=w*h*4){lastFailureReason="Invalid frame dimensions or RGBA buffer";return null}
-  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val enhanced=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat();val circles=Mat()
+  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val hue=Mat();val saturation=Mat();val enhanced=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat()
   try {
    src.put(0,0,bytes)
    Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY)
    Imgproc.cvtColor(src,rgb,Imgproc.COLOR_RGBA2RGB);Imgproc.cvtColor(rgb,hsv,Imgproc.COLOR_RGB2HSV)
+   Core.extractChannel(hsv,hue,0);Core.extractChannel(hsv,saturation,1)
    // Normalize luminance for compressed or low-contrast game rails.
    // Retry with lower Canny thresholds when the initial edge map is nearly empty.
    Imgproc.equalizeHist(gray,enhanced)
@@ -55,11 +56,32 @@ class OpenCvTableVision {
    Imgproc.fillConvexPoly(mask,polygon,Scalar(255.0));val roi=Mat();gray.copyTo(roi,mask)
    val tableW=(dist(quad[0],quad[1])+dist(quad[3],quad[2]))/2
    val minR=max(3,(tableW*.008).toInt());val maxR=max(minR+3,(tableW*.038).toInt())
-   Imgproc.HoughCircles(roi,circles,Imgproc.HOUGH_GRADIENT,1.2,max(7.0,minR*1.45),100.0,16.0,minR,maxR)
+   // A single grayscale Hough pass misses coloured balls on similarly bright
+   // or grey felt. Propose circles independently from luminance, hue and
+   // saturation, then validate each candidate against its filled centre and
+   // local table background. This keeps white-ball detection and coloured-ball
+   // detection independent of the table theme.
+   val circleProposals=ArrayList<Triple<Double,Double,Double>>()
+   fun collectCircles(channel:Mat,maskRoi:Mat?=null){
+    val channelInput=maskRoi ?: Mat().also { channel.copyTo(it,mask) }
+    val channelCircles=Mat()
+    try{
+     Imgproc.HoughCircles(channelInput,channelCircles,Imgproc.HOUGH_GRADIENT,1.2,max(7.0,minR*1.45),100.0,16.0,minR,maxR)
+     for(i in 0 until channelCircles.cols()){
+      val v=channelCircles.get(0,i)?:continue
+      if(v.size>=3)circleProposals.add(Triple(v[0],v[1],v[2]))
+     }
+    }finally{
+     if(maskRoi==null)channelInput.release()
+     channelCircles.release()
+    }
+   }
+   collectCircles(gray,roi)
+   collectCircles(hue)
+   collectCircles(saturation)
    val found=ArrayList<Ball>()
-   for(i in 0 until circles.cols()){
-    val v=circles.get(0,i)?:continue;if(v.size<3)continue
-    val x=v[0];val y=v[1];val r=v[2];if(!inside(quad,x,y)||nearPocket(quad,x,y,maxR*1.15))continue
+   for((x,y,r) in circleProposals){
+    if(!inside(quad,x,y)||nearPocket(quad,x,y,maxR*1.15))continue
     val x0=max(0,(x-r).toInt());val y0=max(0,(y-r).toInt())
     val x1=min(w,(x+r).toInt()+1);val y1=min(h,(y+r).toInt()+1)
     val rect=Rect(x0,y0,max(1,x1-x0),max(1,y1-y0))
@@ -148,7 +170,7 @@ class OpenCvTableVision {
    val line=cue?.let{cueLine(edges,it.center,it.radius*w,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
-  }finally{src.release();rgb.release();gray.release();hsv.release();enhanced.release();blur.release();edges.release();input.release();hierarchy.release();circles.release()}
+  }finally{src.release();rgb.release();gray.release();hsv.release();hue.release();saturation.release();enhanced.release();blur.release();edges.release();input.release();hierarchy.release()}
  }
  private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
