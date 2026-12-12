@@ -82,7 +82,6 @@ class CaptureService : Service() {
         try {
             val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             projection = manager.getMediaProjection(resultCode, data)
-            // Android 14+ requires a MediaProjection callback before creating a virtual display.
             projection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onCapturedContentResize(width: Int, height: Int) {
                     if (width <= 0 || height <= 0) return
@@ -133,12 +132,14 @@ class CaptureService : Service() {
                     stopSelf()
                 }
             }, handler)
+
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
             captureWidth = metrics.widthPixels
             captureHeight = metrics.heightPixels
             captureDensity = metrics.densityDpi
+
             // Chromium's Android implementation prefers YUV_420_888 and falls back
             // to RGBA_8888 on devices whose capture producer does not support YUV.
             val initialReader = try {
@@ -153,26 +154,6 @@ class CaptureService : Service() {
                 "PoolGuideScreen", captureWidth, captureHeight, captureDensity,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 initialReader.surface, null, handler
-            )
-            if (virtualDisplay == null) {
-                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                    .putString("last_result", "Capture failed: Android did not create the virtual display.")
-                    .apply()
-                stopSelf()
-            }
-        } catch (e: Exception) {
-                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                        .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
-                        .apply()
-                } finally {
-                    image?.close()
-                    processing.set(false)
-                }
-            }, handler)
-            virtualDisplay = projection?.createVirtualDisplay(
-                "PoolGuideScreen", width, height, density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                reader?.surface, null, handler
             )
             if (virtualDisplay == null) {
                 getSharedPreferences("poolguide", MODE_PRIVATE).edit()
@@ -383,6 +364,21 @@ class CaptureService : Service() {
         val minAlpha = sample.minAlpha
         val maxAlpha = sample.maxAlpha
         val formatSummary = sample.formatSummary
+        val step = max(2, max(width, height) / 540)
+        val white = BooleanArray(gridW * gridH)
+        val shaft = BooleanArray(gridW * gridH)
+        for (i in white.indices) {
+            val offset = i * 4
+            val r = rgbaFrame[offset].toInt() and 255
+            val g = rgbaFrame[offset + 1].toInt() and 255
+            val b = rgbaFrame[offset + 2].toInt() and 255
+            val brightest = max(r, max(g, b))
+            val darkest = min(r, min(g, b))
+            white[i] = r >= 170 && g >= 170 && b >= 165 && brightest - darkest <= 48
+            val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
+            val neutralShaft = brightest in 85..225 && brightest - darkest <= 36
+            shaft[i] = woodTone || neutralShaft
+        }
         if (sampled == 0 || maxChannel == 0) {
             ballTemporalTracker.reset()
             cueLineTemporalTracker.reset()
