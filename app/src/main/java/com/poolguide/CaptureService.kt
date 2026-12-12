@@ -30,7 +30,7 @@ class CaptureService : Service() {
         const val EXTRA_RESULT_DATA = "result_data"
         private const val CHANNEL_ID = "poolguide_capture"
         private const val NOTIFICATION_ID = 41
-        private const val FRAME_INTERVAL_MS = 120L
+        private const val FRAME_INTERVAL_MS = 80L
     }
 
     private var projection: MediaProjection? = null
@@ -185,6 +185,12 @@ class CaptureService : Service() {
     }
 
     private fun onFrameAvailable(source: ImageReader) {
+        // Ignore queued callbacks from a reader that was replaced during format fallback
+        // or a display resize. The active reader is the only valid frame source.
+        if (source !== reader) {
+            try { source.acquireLatestImage()?.close() } catch (_: Exception) { }
+            return
+        }
         val now = System.currentTimeMillis()
         if (now - lastFrameAt < FRAME_INTERVAL_MS || !processing.compareAndSet(false, true)) {
             try { source.acquireLatestImage()?.close() } catch (_: Exception) { }
