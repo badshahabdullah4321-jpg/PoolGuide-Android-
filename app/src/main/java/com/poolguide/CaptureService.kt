@@ -44,6 +44,8 @@ class CaptureService : Service() {
     private var captureWidth = 0
     private var captureHeight = 0
     private var captureDensity = 0
+    private var consecutiveBlankFrames = 0
+    private var lastFrameBlank = false
     private var startHandled = false
     private val openCvVision = OpenCvTableVision()
     private val liveShotEngine = LiveShotEngine()
@@ -217,8 +219,15 @@ class CaptureService : Service() {
                     requestRgbaFallback = activeImageFormat == ImageFormat.YUV_420_888
                     throw UnsupportedOperationException("Requested ${formatName(activeImageFormat)} but received ${formatName(image!!.format)}")
                 }
+                val result = detectWhiteBallCandidates(image!!)
+                if (activeImageFormat == ImageFormat.YUV_420_888 && lastFrameBlank) {
+                    consecutiveBlankFrames++
+                    requestRgbaFallback = consecutiveBlankFrames >= 3
+                } else {
+                    consecutiveBlankFrames = 0
+                }
                 getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                    .putString("last_result", detectWhiteBallCandidates(image!!)).apply()
+                    .putString("last_result", if (requestRgbaFallback) result + "\nThree consecutive blank YUV frames; trying RGBA fallback." else result).apply()
             }
         } catch (e: UnsupportedOperationException) {
             requestRgbaFallback = requestRgbaFallback || activeImageFormat == ImageFormat.YUV_420_888
@@ -226,9 +235,18 @@ class CaptureService : Service() {
                 .putString("last_result", "Capture format ${formatName(activeImageFormat)} unsupported: ${e.message ?: "device/producer limitation"}. ${if (requestRgbaFallback) "Switching to RGBA fallback…" else "Capture stopped."}")
                 .apply()
         } catch (e: Exception) {
-            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
-                .apply()
+            if (activeImageFormat == ImageFormat.YUV_420_888 &&
+                (e is IllegalStateException || e is IllegalArgumentException)
+            ) {
+                requestRgbaFallback = true
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                    .putString("last_result", "YUV frame layout was rejected: ${e.javaClass.simpleName}: ${e.message ?: "no details"}. Switching to RGBA fallback…")
+                    .apply()
+            } else {
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                    .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                    .apply()
+            }
         } finally {
             image?.close()
             processing.set(false)
@@ -246,6 +264,7 @@ class CaptureService : Service() {
                 ?: throw IllegalStateException("Virtual display is unavailable")
             reader = replacement
             activeImageFormat = PixelFormat.RGBA_8888
+            consecutiveBlankFrames = 0
             oldReader.setOnImageAvailableListener(null, null)
             oldReader.close()
             getSharedPreferences("poolguide", MODE_PRIVATE).edit()
@@ -352,6 +371,7 @@ class CaptureService : Service() {
     // Detect compact, near-circular solid-white regions independently of table colour.
     private fun detectWhiteBallCandidates(image: Image): String {
         val sample = sampleImage(image)
+        lastFrameBlank = sample.sampled == 0 || sample.maxChannel == 0
         val width = sample.width
         val height = sample.height
         val gridW = sample.gridWidth
