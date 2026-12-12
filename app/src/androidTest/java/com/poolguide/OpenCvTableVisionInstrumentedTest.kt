@@ -1,0 +1,90 @@
+package com.poolguide
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.opencv.android.OpenCVLoader
+
+@RunWith(AndroidJUnit4::class)
+class OpenCvTableVisionInstrumentedTest {
+    @Before
+    fun loadOpenCv() {
+        assertTrue("OpenCV native runtime must load on device/emulator", OpenCVLoader.initLocal())
+    }
+
+    @Test
+    fun detectsBallsAndPlainWhiteCueAcrossDifferentTableColours() {
+        val feltColours = listOf(
+            intArrayOf(28, 105, 58),   // green
+            intArrayOf(35, 78, 142),   // blue
+            intArrayOf(92, 92, 98),    // grey
+            intArrayOf(118, 45, 104)   // magenta
+        )
+        for (felt in feltColours) {
+            val width = 500
+            val height = 240
+            val pixels = ByteArray(width * height * 4)
+            fill(pixels, width, height, 0, 0, width - 1, height - 1, 24, 24, 27)
+            // Table bed with a contrasting rail/boundary; the detector must not
+            // use the felt hue to identify the table.
+            fill(pixels, width, height, 42, 24, 457, 215, 72, 54, 38)
+            fill(pixels, width, height, 49, 31, 450, 208, felt[0], felt[1], felt[2])
+            // Six dark pocket mouths are visual evidence, while their coordinates
+            // are still constrained by the detected table geometry.
+            val pockets = listOf(
+                49 to 31, 250 to 31, 450 to 31,
+                49 to 208, 250 to 208, 450 to 208
+            )
+            pockets.forEach { circle(pixels, width, height, it.first, it.second, 9, 15, 15, 17) }
+            // Plain-white cue ball plus two differently coloured object balls.
+            circle(pixels, width, height, 145, 118, 10, 245, 245, 242)
+            circle(pixels, width, height, 235, 118, 10, 205, 48, 48)
+            circle(pixels, width, height, 325, 154, 10, 45, 92, 210)
+
+            val result = OpenCvTableVision().detect(pixels, width, height)
+            assertNotNull("Table quadrilateral should be detected for felt RGB=${felt.contentToString()}", result)
+            assertTrue("Four table corners required", result!!.corners.size == 4)
+            assertTrue("Six pocket positions required", result.pockets.size == 6)
+            assertTrue("At least two ball circles should be found for felt RGB=${felt.contentToString()}", result.balls.size >= 2)
+            assertNotNull("Plain-white cue ball should be classified for felt RGB=${felt.contentToString()}", result.cueBall)
+        }
+    }
+
+    private fun fill(
+        data: ByteArray, width: Int, height: Int,
+        left: Int, top: Int, right: Int, bottom: Int,
+        red: Int, green: Int, blue: Int
+    ) {
+        for (y in top.coerceAtLeast(0)..bottom.coerceAtMost(height - 1)) {
+            for (x in left.coerceAtLeast(0)..right.coerceAtMost(width - 1)) {
+                val i = (y * width + x) * 4
+                data[i] = red.toByte()
+                data[i + 1] = green.toByte()
+                data[i + 2] = blue.toByte()
+                data[i + 3] = 0xFF.toByte()
+            }
+        }
+    }
+
+    private fun circle(
+        data: ByteArray, width: Int, height: Int,
+        cx: Int, cy: Int, radius: Int,
+        red: Int, green: Int, blue: Int
+    ) {
+        for (y in (cy - radius).coerceAtLeast(0)..(cy + radius).coerceAtMost(height - 1)) {
+            for (x in (cx - radius).coerceAtLeast(0)..(cx + radius).coerceAtMost(width - 1)) {
+                val dx = x - cx
+                val dy = y - cy
+                if (dx * dx + dy * dy > radius * radius) continue
+                val i = (y * width + x) * 4
+                data[i] = red.toByte()
+                data[i + 1] = green.toByte()
+                data[i + 2] = blue.toByte()
+                data[i + 3] = 0xFF.toByte()
+            }
+        }
+    }
+}
