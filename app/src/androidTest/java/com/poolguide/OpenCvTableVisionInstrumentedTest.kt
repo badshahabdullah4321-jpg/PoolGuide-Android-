@@ -48,6 +48,10 @@ class OpenCvTableVisionInstrumentedTest {
             assertNotNull("Table quadrilateral should be detected for felt RGB=${felt.contentToString()}", result)
             assertTrue("Four table corners required", result!!.corners.size == 4)
             assertTrue("Six pocket positions required", result.pockets.size == 6)
+            // The dark-region centroid must move estimated pocket points inward,
+            // not toward the black screen background outside the table.
+            assertTrue("Top-left pocket should refine inward", result.pockets[0].x > result.corners[0].x && result.pockets[0].y > result.corners[0].y)
+            assertTrue("Top-middle pocket should refine inward", result.pockets[1].y > (result.corners[0].y + result.corners[1].y) / 2f)
             assertTrue("At least two ball circles should be found for felt RGB=${felt.contentToString()}", result.balls.size >= 2)
             assertNotNull("Plain-white cue ball should be classified for felt RGB=${felt.contentToString()}", result.cueBall)
         }
