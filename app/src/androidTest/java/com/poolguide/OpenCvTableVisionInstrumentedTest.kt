@@ -70,6 +70,33 @@ class OpenCvTableVisionInstrumentedTest {
         }
     }
 
+
+    @Test
+    fun detectsTableFromDiscontinuousRailLinesWhenNoClosedContourExists() {
+        val width = 500
+        val height = 240
+        val pixels = ByteArray(width * height * 4)
+        fill(pixels, width, height, 0, 0, width - 1, height - 1, 18, 18, 22)
+        // Four rails are intentionally broken into separated segments. This
+        // prevents a closed contour while leaving enough straight-line evidence
+        // for the Hough/RANSAC-style geometric fallback.
+        val segments = listOf(
+            intArrayOf(35, 25, 155, 25), intArrayOf(185, 25, 315, 25), intArrayOf(345, 25, 465, 25),
+            intArrayOf(35, 215, 155, 215), intArrayOf(185, 215, 315, 215), intArrayOf(345, 215, 465, 215),
+            intArrayOf(35, 25, 35, 105), intArrayOf(35, 135, 35, 215),
+            intArrayOf(465, 25, 465, 105), intArrayOf(465, 135, 465, 215)
+        )
+        segments.forEach { line(pixels, width, height, it[0], it[1], it[2], it[3], 3, 225, 225, 225) }
+
+        val result = OpenCvTableVision().detect(pixels, width, height)
+        assertNotNull("Discontinuous rails should still localize the table", result)
+        assertTrue("Four corners must be returned", result!!.corners.size == 4)
+        val xs = result.corners.map { it.x }
+        val ys = result.corners.map { it.y }
+        assertTrue("Detected table should span most of the synthetic frame", xs.maxOrNull()!! - xs.minOrNull()!! > 0.70f)
+        assertTrue("Detected table should have meaningful height", ys.maxOrNull()!! - ys.minOrNull()!! > 0.55f)
+    }
+
     private fun fill(
         data: ByteArray, width: Int, height: Int,
         left: Int, top: Int, right: Int, bottom: Int,
