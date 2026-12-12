@@ -287,7 +287,9 @@ class OpenCvTableVision {
     var quad=order(pts.filterNotNull())
     if(!convex(quad))continue
     if(quad.any{it.x < -w*.04||it.x>w*1.04||it.y < -h*.04||it.y>h*1.04})continue
-    val area=abs(Imgproc.contourArea(MatOfPoint(*quad.toTypedArray())))
+    var signedArea=0.0
+    for(k in quad.indices){val a=quad[k];val b=quad[(k+1)%quad.size];signedArea+=a.x*b.y-b.x*a.y}
+    val area=abs(signedArea)*0.5
     if(area<w.toDouble()*h*.035||area>w.toDouble()*h*.94)continue
     val widths=listOf(dist(quad[0],quad[1]),dist(quad[3],quad[2]))
     val heights=listOf(dist(quad[0],quad[3]),dist(quad[1],quad[2]))
