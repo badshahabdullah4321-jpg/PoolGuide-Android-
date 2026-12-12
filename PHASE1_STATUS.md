@@ -1,6 +1,6 @@
 # PoolGuide development status
 
-Updated: 2026-12-11
+Updated: 2026-12-12
 
 ## Research findings and implementation decisions
 
@@ -12,7 +12,7 @@ Updated: 2026-12-11
 
 ## Current implementation
 
-- [x] Android MediaProjection capture and foreground service; real-device smoke test previously passed on Nubia Focus 2 / Android 16.
+- [x] Android MediaProjection foreground service with full-display consent configuration, frame-arrival listener, latest-frame acquisition, crop/stride-aware sampling, and projection stop handling.\n- [ ] Nubia Focus 2 / Android 16 capture is NOT yet verified: the latest user-reported run delivered all-zero RGBA and alpha bytes. A YUV_420_888-first pipeline with RGBA fallback and format/plane/stride diagnostics is now implemented in source; CI and device validation are pending.
 - [x] OpenCV 4.10.0 Android AAR (Apache-2.0), local on-device processing only; native APK ABIs restricted to arm64-v8a and armeabi-v7a.
 - [x] Table-bed candidate detection from grayscale edges, external contours and four-corner polygon geometry. No green-felt threshold is used.
 - [x] Perspective calibration maps the detected playing area into a 2:1 canonical pool-table coordinate space.
@@ -21,7 +21,7 @@ Updated: 2026-12-11
 - [x] Pocket confidence now includes dark coverage and compactness/aspect evidence; coordinates are still seeded from six expected rail locations and are not independently confirmed pocket detections.
 - [x] Cue-axis overlay requires agreement between the OpenCV edge-line proposal and a separate shaft-colour/shape trace near the detected cue ball.
 - [x] Cue temporal smoothing uses a bounded sliding window so gradual cue rotation is followed instead of averaged across the whole session.
-- [x] Live frame sampling target reduced from 350 ms to 120 ms; busy frames are skipped rather than queued indefinitely.
+- [x] Live frame sampling target reduced from 350 ms to 120 ms; busy frames are skipped rather than queued indefinitely.\n- [x] Capture pipeline prefers YUV_420_888, converts sampled YUV pixels to RGBA for OpenCV, and switches the existing VirtualDisplay surface to RGBA_8888 if YUV is unsupported (without creating a second VirtualDisplay on the same projection token).\n- [x] Capture resize and captured-content visibility callbacks record display changes and visibility state.
 - [x] Shot planner rejects a candidate if either the cue-to-ghost-ball path or object-ball-to-pocket path is obstructed.
 - [x] Transparent overlay remains non-touchable and is cleared when the cue-axis lock is lost.
 
@@ -40,10 +40,10 @@ Updated: 2026-12-11
 - Rodriguez-Lozano et al. (2023), *3D reconstruction system and multiobject local tracking algorithm designed for billiards*: https://link.springer.com/article/10.1007/s10489-023-04542-3
 - Schiøtt et al. (2025), *pix2pockets: Shot Suggestions in 8-Ball Pool from a Single Image in the Wild*: https://pix2pockets.compute.dtu.dk/
 - Park & Park (2022), *Intelligent Carom Billiards Assistive System*: https://journals.sagepub.com/doi/full/10.1177/17298806221118865
-- Android MediaProjection guidance: https://developer.android.com/media/grow/media-projection
+- Android MediaProjection guidance: https://developer.android.com/media/grow/media-projection\n- Chromium Android ScreenCapture implementation (YUV preference and RGBA fallback): https://chromium.googlesource.com/chromium/src/+/8c6cff65cbe641a213c46a086fd7efb939b0e355/media/capture/content/android/java/src/org/chromium/media/ScreenCapture.java
 - OpenCV Android performance guidance: https://opencv.org/android-best-practices/
 
-## Final acceptance gate
+## Current capture blocker\n\nThe user's latest Nubia Focus 2 report showed `RGB=0..0` and `alpha=0..0` for an RGBA_8888 ImageReader frame despite internally consistent 1600x720 dimensions, 4-byte pixel stride, 6400-byte row stride, and 4,608,000-byte buffer limit. This points away from a simple stride arithmetic issue and does not prove whether the producer returned blank content or the device's capture path rejected/blanked the source. The YUV-first change is a technically grounded compatibility attempt, not proof of a device-specific fix. Protected (`FLAG_SECURE`) content must remain uncaptured.\n\n## Final acceptance gate
 
 CI tests/build must pass on the final commit. The project is not fully validated until one consolidated real-device session checks:
 1. Table quadrilateral on more than one table colour/theme.
