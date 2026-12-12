@@ -293,9 +293,10 @@ class CaptureService : Service() {
         var rawUMax = 0
         var rawVMin = 255
         var rawVMax = 0
+        val format = image.format
         val formatSummary: String
 
-        if (image.format == PixelFormat.RGBA_8888) {
+        if (format == PixelFormat.RGBA_8888) {
             val planes = image.planes
             require(planes.size == 1) { "RGBA_8888 expected 1 plane, received ${planes.size}" }
             val plane = planes[0]
@@ -324,7 +325,7 @@ class CaptureService : Service() {
                     minAlpha = min(minAlpha, a); maxAlpha = max(maxAlpha, a)
                 }
             }
-        } else if (image.format == ImageFormat.YUV_420_888) {
+        } else if (format == ImageFormat.YUV_420_888) {
             val planes = image.planes
             require(planes.size == 3) { "YUV_420_888 expected 3 planes, received ${planes.size}" }
             val yp = planes[0]; val up = planes[1]; val vp = planes[2]
