@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
+import android.graphics.ImageFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.Image
@@ -39,6 +40,10 @@ class CaptureService : Service() {
     private var handler: Handler? = null
     private val processing = AtomicBoolean(false)
     private var lastFrameAt = 0L
+    private var activeImageFormat = ImageFormat.YUV_420_888
+    private var captureWidth = 0
+    private var captureHeight = 0
+    private var captureDensity = 0
     private var startHandled = false
     private val openCvVision = OpenCvTableVision()
     private val liveShotEngine = LiveShotEngine()
@@ -77,6 +82,42 @@ class CaptureService : Service() {
             projection = manager.getMediaProjection(resultCode, data)
             // Android 14+ requires a MediaProjection callback before creating a virtual display.
             projection?.registerCallback(object : MediaProjection.Callback() {
+                override fun onCapturedContentResize(width: Int, height: Int) {
+                    if (width <= 0 || height <= 0) return
+                    handler?.post {
+                        if (width == captureWidth && height == captureHeight) return@post
+                        try {
+                            val replacement = createCaptureReader(width, height, activeImageFormat)
+                            virtualDisplay?.resize(width, height, captureDensity)
+                            virtualDisplay?.setSurface(replacement.surface)
+                            val old = reader
+                            reader = replacement
+                            captureWidth = width
+                            captureHeight = height
+                            old?.setOnImageAvailableListener(null, null)
+                            old?.close()
+                            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                                .putString("last_result", "Capture resized to ${width}x${height}; format=${formatName(activeImageFormat)}.")
+                                .apply()
+                        } catch (e: Exception) {
+                            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                                .putString("last_result", "Capture resize failed: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                                .apply()
+                        }
+                    }
+                }
+
+                override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
+                    getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                        .putBoolean("captured_content_visible", isVisible)
+                        .apply()
+                    if (!isVisible) {
+                        getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                            .putString("last_result", "Android reports captured content is not visible; waiting for visible display frames.")
+                            .apply()
+                    }
+                }
+
                 override fun onStop() {
                     getSharedPreferences("poolguide", MODE_PRIVATE).edit()
                         .putBoolean("capture_running", false)
@@ -93,25 +134,31 @@ class CaptureService : Service() {
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
             (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay.getRealMetrics(metrics)
-            val width = metrics.widthPixels
-            val height = metrics.heightPixels
-            val density = metrics.densityDpi
-            reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-            reader?.setOnImageAvailableListener({ source ->
-                val now = System.currentTimeMillis()
-                if (now - lastFrameAt < FRAME_INTERVAL_MS || !processing.compareAndSet(false, true)) {
-                    source.acquireLatestImage()?.close()
-                    return@setOnImageAvailableListener
-                }
-                lastFrameAt = now
-                var image: Image? = null
-                try {
-                    image = source.acquireLatestImage()
-                    if (image != null) {
-                        val result = detectWhiteBallCandidates(image!!)
-                        getSharedPreferences("poolguide", MODE_PRIVATE).edit().putString("last_result", result).apply()
-                    }
-                } catch (e: Exception) {
+            captureWidth = metrics.widthPixels
+            captureHeight = metrics.heightPixels
+            captureDensity = metrics.densityDpi
+            // Chromium's Android implementation prefers YUV_420_888 and falls back
+            // to RGBA_8888 on devices whose capture producer does not support YUV.
+            val initialReader = try {
+                activeImageFormat = ImageFormat.YUV_420_888
+                createCaptureReader(captureWidth, captureHeight, activeImageFormat)
+            } catch (_: Exception) {
+                activeImageFormat = PixelFormat.RGBA_8888
+                createCaptureReader(captureWidth, captureHeight, activeImageFormat)
+            }
+            reader = initialReader
+            virtualDisplay = projection?.createVirtualDisplay(
+                "PoolGuideScreen", captureWidth, captureHeight, captureDensity,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                initialReader.surface, null, handler
+            )
+            if (virtualDisplay == null) {
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                    .putString("last_result", "Capture failed: Android did not create the virtual display.")
+                    .apply()
+                stopSelf()
+            }
+        } catch (e: Exception) {
                     getSharedPreferences("poolguide", MODE_PRIVATE).edit()
                         .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
                         .apply()
@@ -142,69 +189,185 @@ class CaptureService : Service() {
 
     // Finds compact, near-circular solid-white regions independent of table colour.
     // Table-boundary detection is a later refinement; candidates are not guaranteed cue-ball identity.
-    private fun detectWhiteBallCandidates(image: Image): String {
-        val plane = image.planes[0]
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
+    private data class FrameSample(
+        val width: Int, val height: Int, val gridWidth: Int, val gridHeight: Int,
+        val rgba: ByteArray, val sampled: Int, val minChannel: Int, val maxChannel: Int,
+        val minAlpha: Int, val maxAlpha: Int, val formatSummary: String
+    )
+
+    private fun createCaptureReader(width: Int, height: Int, format: Int): ImageReader {
+        val created = ImageReader.newInstance(width, height, format, 3)
+        created.setOnImageAvailableListener({ source -> onFrameAvailable(source) }, handler)
+        return created
+    }
+
+    private fun onFrameAvailable(source: ImageReader) {
+        val now = System.currentTimeMillis()
+        if (now - lastFrameAt < FRAME_INTERVAL_MS || !processing.compareAndSet(false, true)) {
+            try { source.acquireLatestImage()?.close() } catch (_: Exception) { }
+            return
+        }
+        lastFrameAt = now
+        var image: Image? = null
+        var requestRgbaFallback = false
+        try {
+            image = source.acquireLatestImage()
+            if (image != null) {
+                if (image!!.format != activeImageFormat) {
+                    requestRgbaFallback = activeImageFormat == ImageFormat.YUV_420_888
+                    throw UnsupportedOperationException("Requested ${formatName(activeImageFormat)} but received ${formatName(image!!.format)}")
+                }
+                getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                    .putString("last_result", detectWhiteBallCandidates(image!!)).apply()
+            }
+        } catch (e: UnsupportedOperationException) {
+            requestRgbaFallback = requestRgbaFallback || activeImageFormat == ImageFormat.YUV_420_888
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putString("last_result", "Capture format ${formatName(activeImageFormat)} unsupported: ${e.message ?: "device/producer limitation"}. ${if (requestRgbaFallback) "Switching to RGBA fallback…" else "Capture stopped."}")
+                .apply()
+        } catch (e: Exception) {
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putString("last_result", "Frame processing error: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                .apply()
+        } finally {
+            image?.close()
+            processing.set(false)
+        }
+        if (requestRgbaFallback) handler?.post { switchToRgbaFallback(source) }
+    }
+
+    private fun switchToRgbaFallback(oldReader: ImageReader) {
+        if (activeImageFormat != ImageFormat.YUV_420_888 || reader !== oldReader) return
+        try {
+            val replacement = createCaptureReader(captureWidth, captureHeight, PixelFormat.RGBA_8888)
+            // Preserve the single MediaProjection virtual display; Android 14+ limits
+            // each projection token to one createVirtualDisplay() call.
+            virtualDisplay?.setSurface(replacement.surface)
+                ?: throw IllegalStateException("Virtual display is unavailable")
+            reader = replacement
+            activeImageFormat = PixelFormat.RGBA_8888
+            oldReader.setOnImageAvailableListener(null, null)
+            oldReader.close()
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putString("last_result", "YUV unsupported on this capture path; switched the existing display to RGBA_8888.")
+                .apply()
+        } catch (e: Exception) {
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putString("last_result", "RGBA fallback failed: ${e.javaClass.simpleName}: ${e.message ?: "no details"}. Capture cannot continue.")
+                .putBoolean("capture_running", false).apply()
+            stopSelf()
+        }
+    }
+
+    private fun formatName(format: Int): String = when (format) {
+        ImageFormat.YUV_420_888 -> "YUV_420_888"
+        PixelFormat.RGBA_8888 -> "RGBA_8888"
+        else -> "format_${format}"
+    }
+
+    private fun sampleImage(image: Image): FrameSample {
         val crop = image.cropRect
         val width = crop.width()
         val height = crop.height()
-        // Image.Plane buffers may include row padding and a non-zero crop origin.
-        // Keep the original buffer base and include cropRect offsets in every read.
-        val basePosition = buffer.position()
-        val limit = buffer.limit()
+        require(width > 0 && height > 0) { "Empty image crop: ${crop}" }
         val step = max(2, max(width, height) / 540)
         val gridW = (width + step - 1) / step
         val gridH = (height + step - 1) / step
-        val white = BooleanArray(gridW * gridH)
-        val shaft = BooleanArray(gridW * gridH)
-        val rgbaFrame = ByteArray(gridW * gridH * 4)
+        val rgba = ByteArray(gridW * gridH * 4)
         var sampled = 0
         var minChannel = 255
         var maxChannel = 0
         var minAlpha = 255
         var maxAlpha = 0
+        val formatSummary: String
 
-        for (gy in 0 until gridH) {
-            val py = min(height - 1, gy * step + step / 2)
-            for (gx in 0 until gridW) {
-                val px = min(width - 1, gx * step + step / 2)
-                val absoluteX = px + crop.left
-                val absoluteY = py + crop.top
-                val offset = basePosition + absoluteY * rowStride + absoluteX * pixelStride
-                if (offset < basePosition || offset + 2 >= limit) continue
-                val r = buffer.get(offset).toInt() and 255
-                val g = buffer.get(offset + 1).toInt() and 255
-                val b = buffer.get(offset + 2).toInt() and 255
-                sampled++
-                minChannel = min(minChannel, min(r, min(g, b)))
-                maxChannel = max(maxChannel, max(r, max(g, b)))
-                val alpha = if (pixelStride >= 4 && offset + 3 < limit) buffer.get(offset + 3).toInt() and 255 else 255
-                minAlpha = min(minAlpha, alpha)
-                maxAlpha = max(maxAlpha, alpha)
-                val idx = gy * gridW + gx
-                val rgbaOffset = idx * 4
-                rgbaFrame[rgbaOffset] = r.toByte()
-                rgbaFrame[rgbaOffset + 1] = g.toByte()
-                rgbaFrame[rgbaOffset + 2] = b.toByte()
-                rgbaFrame[rgbaOffset + 3] = 0xFF.toByte()
-                val brightest = max(r, max(g, b))
-                val darkest = min(r, min(g, b))
-                // Cue-ball pixels are close to neutral white. A tighter colour spread
-                // reduces white UI/text and coloured-ball highlights.
-                white[idx] = r >= 170 && g >= 170 && b >= 165 && brightest - darkest <= 48
-                val woodTone = r > g * 1.08 && g > b * 1.03 && r in 70..220 && g in 45..190
-                val neutralShaft = brightest in 85..225 && brightest - darkest <= 36
-                // Keep pale/white cue-stick skins in the shaft mask; radial search starts beyond the cue-ball disk.
-                shaft[idx] = woodTone || neutralShaft
+        if (image.format == PixelFormat.RGBA_8888) {
+            val planes = image.planes
+            require(planes.size == 1) { "RGBA_8888 expected 1 plane, received ${planes.size}" }
+            val plane = planes[0]
+            val buffer = plane.buffer.duplicate()
+            val base = buffer.position()
+            val limit = buffer.limit()
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            formatSummary = "format=RGBA_8888 planes=1 pixelStride=${pixelStride} rowStride=${rowStride} buffer=${base}..${limit} crop=${crop.left},${crop.top},${width}x${height}"
+            for (gy in 0 until gridH) {
+                val y = min(height - 1, gy * step + step / 2) + crop.top
+                for (gx in 0 until gridW) {
+                    val x = min(width - 1, gx * step + step / 2) + crop.left
+                    val offset = base + y * rowStride + x * pixelStride
+                    if (offset < base || offset + 3 >= limit) continue
+                    val r = buffer.get(offset).toInt() and 255
+                    val g = buffer.get(offset + 1).toInt() and 255
+                    val b = buffer.get(offset + 2).toInt() and 255
+                    val a = buffer.get(offset + 3).toInt() and 255
+                    val i = (gy * gridW + gx) * 4
+                    rgba[i] = r.toByte(); rgba[i + 1] = g.toByte()
+                    rgba[i + 2] = b.toByte(); rgba[i + 3] = 0xFF.toByte()
+                    sampled++
+                    minChannel = min(minChannel, min(r, min(g, b)))
+                    maxChannel = max(maxChannel, max(r, max(g, b)))
+                    minAlpha = min(minAlpha, a); maxAlpha = max(maxAlpha, a)
+                }
             }
+        } else if (image.format == ImageFormat.YUV_420_888) {
+            val planes = image.planes
+            require(planes.size == 3) { "YUV_420_888 expected 3 planes, received ${planes.size}" }
+            val yp = planes[0]; val up = planes[1]; val vp = planes[2]
+            val yb = yp.buffer.duplicate(); val ub = up.buffer.duplicate(); val vb = vp.buffer.duplicate()
+            val yBase = yb.position(); val uBase = ub.position(); val vBase = vb.position()
+            val yLimit = yb.limit(); val uLimit = ub.limit(); val vLimit = vb.limit()
+            val yRow = yp.rowStride; val uRow = up.rowStride; val vRow = vp.rowStride
+            val yPixel = yp.pixelStride; val uPixel = up.pixelStride; val vPixel = vp.pixelStride
+            formatSummary = "format=YUV_420_888 planes=3 Y(row=${yRow},pixel=${yPixel}) U(row=${uRow},pixel=${uPixel}) V(row=${vRow},pixel=${vPixel}) crop=${crop.left},${crop.top},${width}x${height}"
+            for (gy in 0 until gridH) {
+                val y = min(height - 1, gy * step + step / 2) + crop.top
+                for (gx in 0 until gridW) {
+                    val x = min(width - 1, gx * step + step / 2) + crop.left
+                    val yi = yBase + y * yRow + x * yPixel
+                    val ui = uBase + (y / 2) * uRow + (x / 2) * uPixel
+                    val vi = vBase + (y / 2) * vRow + (x / 2) * vPixel
+                    if (yi < yBase || yi >= yLimit || ui < uBase || ui >= uLimit || vi < vBase || vi >= vLimit) continue
+                    val packed = FramePixelConverter.yuvToRgbPacked(
+                        yb.get(yi).toInt() and 255, ub.get(ui).toInt() and 255, vb.get(vi).toInt() and 255
+                    )
+                    val r = (packed shr 16) and 255
+                    val g = (packed shr 8) and 255
+                    val b = packed and 255
+                    val i = (gy * gridW + gx) * 4
+                    rgba[i] = r.toByte(); rgba[i + 1] = g.toByte()
+                    rgba[i + 2] = b.toByte(); rgba[i + 3] = 0xFF.toByte()
+                    sampled++
+                    minChannel = min(minChannel, min(r, min(g, b)))
+                    maxChannel = max(maxChannel, max(r, max(g, b)))
+                }
+            }
+        } else {
+            throw UnsupportedOperationException("Unexpected Image format: ${formatName(image.format)}")
         }
+        return FrameSample(width, height, gridW, gridH, rgba, sampled,
+            if (sampled == 0) 0 else minChannel, maxChannel, minAlpha, maxAlpha, formatSummary)
+    }
+
+    // Detect compact, near-circular solid-white regions independently of table colour.
+    private fun detectWhiteBallCandidates(image: Image): String {
+        val sample = sampleImage(image)
+        val width = sample.width
+        val height = sample.height
+        val gridW = sample.gridWidth
+        val gridH = sample.gridHeight
+        val rgbaFrame = sample.rgba
+        val sampled = sample.sampled
+        val minChannel = sample.minChannel
+        val maxChannel = sample.maxChannel
+        val minAlpha = sample.minAlpha
+        val maxAlpha = sample.maxAlpha
+        val formatSummary = sample.formatSummary
         if (sampled == 0 || maxChannel == 0) {
             ballTemporalTracker.reset()
             cueLineTemporalTracker.reset()
             getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
-            return "Live frame OK (${image.width}x${image.height}); crop=${crop.left},${crop.top},${crop.width()}x${crop.height()}; pixelStride=$pixelStride rowStride=$rowStride buffer=$basePosition..$limit; sampled=$sampled RGB=$minChannel..$maxChannel alpha=$minAlpha..$maxAlpha. Screen capture pixels are blank/zero; vision detection paused."
+            return "Live frame OK (${image.width}x${image.height}); ${formatSummary}; sampled=${sampled} RGB=${minChannel}..${maxChannel} alpha=${minAlpha}..${maxAlpha}. Captured pixels are blank/zero; vision detection paused."
         }
         val rawCvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
         val cvResult = rawCvResult?.let { raw ->
