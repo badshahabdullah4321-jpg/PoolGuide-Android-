@@ -7,42 +7,78 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.min
 
 /**
- * Optional, non-interactive transparent live-shot overlay.
- * Draws a confidence-gated cue ray and calculated collision/pocket segments.
+ * Transparent, non-interactive overlay. Service/window health is reported
+ * separately from whether a valid shot guideline is currently available.
  */
 class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnSharedPreferenceChangeListener {
     private var windowManager: WindowManager? = null
     private var overlayView: GuidelineView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
+    private var listenerRegistered = false
     private val prefs by lazy { getSharedPreferences("poolguide", Context.MODE_PRIVATE) }
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        overlayView = GuidelineView(this)
-        layoutParams = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        prefs.edit()
+            .putBoolean("overlay_service_running", false)
+            .putBoolean("overlay_window_attached", false)
+            .putString("overlay_service_error", "")
+            .putString("overlay_service_state", "Overlay service starting.")
+            .apply()
+
+        if (!Settings.canDrawOverlays(this)) {
+            reportFailure("Android overlay permission is OFF.")
+            stopSelf()
+            return
+        }
+
         try {
-            windowManager?.addView(overlayView, layoutParams)
+            windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+            val view = GuidelineView(this)
+            overlayView = view
+            layoutParams = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START }
+
+            windowManager?.addView(view, layoutParams)
+                ?: throw IllegalStateException("Android WindowManager is unavailable.")
+
             prefs.registerOnSharedPreferenceChangeListener(this)
+            listenerRegistered = true
             refreshOverlay()
-        } catch (_: SecurityException) {
+            prefs.edit()
+                .putBoolean("overlay_service_running", true)
+                .putBoolean("overlay_window_attached", true)
+                .putString("overlay_service_error", "")
+                .putString("overlay_service_state", "RUNNING — transparent overlay window attached.")
+                .apply()
+        } catch (error: Exception) {
+            reportFailure((error.javaClass.simpleName + ": " + (error.message ?: "Overlay window could not be attached.")).take(240))
             stopSelf()
         }
+    }
+
+    private fun reportFailure(message: String) {
+        prefs.edit()
+            .putBoolean("overlay_service_running", false)
+            .putBoolean("overlay_window_attached", false)
+            .putString("overlay_service_error", message)
+            .putString("overlay_service_state", "FAILED — overlay window is not attached.")
+            .apply()
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: android.content.SharedPreferences?, key: String?) {
@@ -61,9 +97,19 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
     }
 
     override fun onDestroy() {
-        prefs.unregisterOnSharedPreferenceChangeListener(this)
-        try { overlayView?.let { windowManager?.removeView(it) } } catch (_: Exception) { }
+        if (listenerRegistered) {
+            prefs.unregisterOnSharedPreferenceChangeListener(this)
+            listenerRegistered = false
+        }
+        try {
+            overlayView?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) { }
         overlayView = null
+        prefs.edit()
+            .putBoolean("overlay_service_running", false)
+            .putBoolean("overlay_window_attached", false)
+            .putString("overlay_service_state", "STOPPED — overlay window detached.")
+            .apply()
         super.onDestroy()
     }
 
@@ -98,25 +144,20 @@ class GuidelineOverlayService : Service(), android.content.SharedPreferences.OnS
             val startY = y * height
             val magnitude = kotlin.math.sqrt(dx * dx + dy * dy)
             if (valid && magnitude >= 0.001f) {
-            // CaptureService expresses both direction components in a common
-            // screen-width coordinate system. Convert to physical pixels before
-            // drawing so landscape and portrait overlays preserve the true angle.
-            val pixelVector = OverlayCoordinateMapper.toScreenPixels(dx, dy, width, height) ?: return
-            val pixelMagnitude = kotlin.math.sqrt(
-                pixelVector.x * pixelVector.x + pixelVector.y * pixelVector.y
-            )
-            if (pixelMagnitude < 0.001f) return
-            val unitX = pixelVector.x / pixelMagnitude
-            val unitY = pixelVector.y / pixelMagnitude
-            val length = min(width.toFloat(), height.toFloat()) * 0.48f
-            val endX = (startX + unitX * length).coerceIn(0f, width.toFloat())
-            val endY = (startY + unitY * length).coerceIn(0f, height.toFloat())
-            paint.color = 0xFFFFD54F.toInt()
-            paint.strokeWidth = 5f
-            paint.style = Paint.Style.STROKE
-            canvas.drawLine(startX, startY, endX, endY, paint)
-            paint.style = Paint.Style.FILL
-            canvas.drawCircle(startX, startY, 10f, paint)
+                val pixelVector = OverlayCoordinateMapper.toScreenPixels(dx, dy, width, height) ?: return
+                val pixelMagnitude = kotlin.math.sqrt(pixelVector.x * pixelVector.x + pixelVector.y * pixelVector.y)
+                if (pixelMagnitude < 0.001f) return
+                val unitX = pixelVector.x / pixelMagnitude
+                val unitY = pixelVector.y / pixelMagnitude
+                val length = min(width.toFloat(), height.toFloat()) * 0.48f
+                val endX = (startX + unitX * length).coerceIn(0f, width.toFloat())
+                val endY = (startY + unitY * length).coerceIn(0f, height.toFloat())
+                paint.color = 0xFFFFD54F.toInt()
+                paint.strokeWidth = 5f
+                paint.style = Paint.Style.STROKE
+                canvas.drawLine(startX, startY, endX, endY, paint)
+                paint.style = Paint.Style.FILL
+                canvas.drawCircle(startX, startY, 10f, paint)
             }
             paint.color = 0xFF40C4FF.toInt()
             paint.strokeWidth = 4f
