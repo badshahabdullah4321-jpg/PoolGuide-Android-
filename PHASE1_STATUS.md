@@ -21,7 +21,7 @@ Updated: 2026-12-12
 - [x] Pocket confidence now includes dark coverage and compactness/aspect evidence; coordinates are still seeded from six expected rail locations and are not independently confirmed pocket detections.
 - [x] Cue-axis overlay requires agreement between the OpenCV edge-line proposal and a separate shaft-colour/shape trace near the detected cue ball.
 - [x] Cue temporal smoothing uses a bounded sliding window so gradual cue rotation is followed instead of averaged across the whole session.
-- [x] Live frame sampling target reduced from 350 ms to 120 ms; busy frames are skipped rather than queued indefinitely.\n- [x] Capture pipeline prefers YUV_420_888, converts sampled YUV pixels to RGBA for OpenCV, and switches the existing VirtualDisplay surface to RGBA_8888 if YUV is unsupported (without creating a second VirtualDisplay on the same projection token).\n- [x] Capture resize and captured-content visibility callbacks record display changes and visibility state.
+- [x] Live frame sampling target is 80 ms (12.5 Hz scheduling target); busy/stale frames are skipped rather than queued indefinitely. Actual processing FPS is device-dependent.\n- [x] Capture pipeline prefers YUV_420_888, converts sampled YUV pixels to RGBA for OpenCV, checks raw Y/U/V ranges before RGB conversion (so all-zero planes cannot masquerade as green pixels), and switches the existing VirtualDisplay surface to RGBA_8888 if YUV is unsupported or three consecutive YUV frames are blank (without creating a second VirtualDisplay on the same projection token).\n- [x] Capture resize and captured-content visibility callbacks record display changes and visibility state.
 - [x] Shot planner rejects a candidate if either the cue-to-ghost-ball path or object-ball-to-pocket path is obstructed.
 - [x] Transparent overlay remains non-touchable and is cleared when the cue-axis lock is lost.
 
@@ -31,7 +31,7 @@ Updated: 2026-12-12
 - Hough circles can miss occluded, overlapping or blurred balls; local fill-contrast suppresses hollow guide rings but cannot resolve every low-contrast ball/table combination.
 - Pocket positions are geometry-seeded with local dark-region evidence, not six independently recognized pocket-hole objects. Theme graphics and rail shadows can affect confidence.
 - Cue-stick detection is an edge-line proposal cross-checked against a shaft-colour/shape trace. A game aiming guide or rail graphic may still resemble the cue; the cross-check reduces but does not eliminate this risk.
-- Shot prediction is simplified 2-D geometry. It does not model spin/English, speed, throw, friction, restitution variations or all multi-cushion outcomes.
+- Shot prediction is simplified 2-D geometry. Live planning supports direct pockets and one-cushion bank candidates when the first cue-ball collision is identified; it does not model spin/English, speed, throw, friction, restitution variations or all multi-cushion outcomes.
 - The 120 ms target is a scheduling target, not a measured 8.3 FPS guarantee. Actual processing speed, thermal behaviour, overlay alignment and long-session stability must be checked on the Nubia Focus 2.
 
 ## Research references
