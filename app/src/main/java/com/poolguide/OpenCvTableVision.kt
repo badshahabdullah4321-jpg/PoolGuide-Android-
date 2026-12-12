@@ -88,7 +88,7 @@ class OpenCvTableVision {
    collectCircles(saturation)
    val found=ArrayList<Ball>()
    for((x,y,r) in circleProposals){
-    if(!inside(quad,x,y)||nearPocket(quad,x,y,maxR*0.75))continue
+    if(!inside(quad,x,y))continue
     val x0=max(0,(x-r).toInt());val y0=max(0,(y-r).toInt())
     val x1=min(w,(x+r).toInt()+1);val y1=min(h,(y+r).toInt()+1)
     val rect=Rect(x0,y0,max(1,x1-x0),max(1,y1-y0))
@@ -121,6 +121,10 @@ class OpenCvTableVision {
     grayPatch.release();hsvPatch.release();diskMask.release()
     // A ring marker has almost no filled-centre contrast against the table.
     if(bgHue.size<8||fillContrast<6.0)continue
+    // Only reject a candidate almost exactly at a pocket centre after its
+    // filled-ball appearance has been checked. A wider exclusion zone was
+    // hiding legitimate balls waiting at the pocket mouth.
+    if(nearPocket(quad,x,y,maxR*0.30))continue
     found.add(Ball(P((x/w).toFloat(),(y/h).toFloat()),(r/w).toFloat(),grayMean,whiteScore,hsvMean[0],hsvMean[1],fillContrast))
    }
    val balls=ArrayList<Ball>()
