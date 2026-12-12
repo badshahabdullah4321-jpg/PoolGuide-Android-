@@ -5,9 +5,9 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.media.projection.MediaProjectionManager
-import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -27,19 +27,38 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         }
         status = TextView(this).apply {
             textSize = 17f
-            text = "PoolGuide Phase 1\nReady. Tap Start live detection, then choose 8 Ball Pool in Android screen-sharing picker. If app selection is unavailable, choose the entire screen."
+            text = "POOLGUIDE — LIVE SHOT GUIDELINE\n\n1. Tap START DETECTION.\n2. Allow PoolGuide to display over other apps.\n3. Approve Android screen capture and select 8 Ball Pool (or the full screen if app selection is unavailable).\n4. Return to the game and keep the complete table visible.\n5. Keep the cue ball and cue stick visible while aiming.\n\nThe overlay starts automatically. The yellow cue-direction line and blue shot-path segments appear only after table, cue-ball and cue-axis checks pass. If those checks fail, no guessed guideline is drawn.\n\nSTATUS: Ready."
         }
         val start = Button(this).apply {
-            text = "Start live detection"
+            text = "START DETECTION"
+            setOnClickListener { startDetectionFlow() }
+        }
+        val showOverlay = Button(this).apply {
+            text = "Enable / show guideline overlay"
             setOnClickListener {
-                prefs.edit().putString("last_result", "Permission requested. Waiting for Android screen-capture approval…").apply()
-                val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                // Use Android's user-choice picker. Do not force the default display:
-                // on Android 14+ that bypasses app selection and captures the whole display.
-                // The user can select 8 Ball Pool so capture follows the game when PoolGuide
-                // moves to the background.
-                val captureIntent = manager.createScreenCaptureIntent()
-                startActivityForResult(captureIntent, requestCapture)
+                if (enableGuidelineOverlay()) {
+                    status.text = "Guideline overlay is enabled. Start detection and keep the table, cue ball and cue stick visible; the guide appears after visual lock."
+                }
+            }
+        }
+        val hideOverlay = Button(this).apply {
+            text = "Hide cue guideline overlay"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, GuidelineOverlayService::class.java))
+                prefs.edit().putBoolean("overlay_requested", false).putBoolean("overlay_valid", false).apply()
+                status.text = "Guideline overlay hidden."
+            }
+        }
+        val stop = Button(this).apply {
+            text = "Stop detection"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, CaptureService::class.java))
+                prefs.edit().putBoolean("capture_running", false)
+                    .putBoolean("overlay_valid", false)
+                    .putString("service_state", "Detection stopped by user.")
+                    .putString("last_result", "Detection stopped by user. Tap Start detection to resume.")
+                    .apply()
+                showLatestResult()
             }
         }
         val backgroundHelp = Button(this).apply {
@@ -51,39 +70,6 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 startActivity(intent)
             }
         }
-        val showOverlay = Button(this).apply {
-            text = "Show cue guideline overlay"
-            setOnClickListener {
-                if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this@MainActivity)) {
-                    val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-                        data = Uri.parse("package:$packageName")
-                    }
-                    startActivityForResult(intent, requestOverlay)
-                } else {
-                    startService(Intent(this@MainActivity, GuidelineOverlayService::class.java))
-                    prefs.edit().putBoolean("overlay_requested", true).apply()
-                    status.text = "Cue-direction overlay enabled. It will appear only when a stable experimental cue line is detected."
-                }
-            }
-        }
-        val hideOverlay = Button(this).apply {
-            text = "Hide cue guideline overlay"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, GuidelineOverlayService::class.java))
-                prefs.edit().putBoolean("overlay_requested", false).putBoolean("overlay_valid", false).apply()
-            }
-        }
-        val stop = Button(this).apply {
-            text = "Stop detection"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, CaptureService::class.java))
-                prefs.edit().putBoolean("capture_running", false)
-                    .putString("service_state", "Detection stopped by user.")
-                    .putString("last_result", "Detection stopped by user. Tap Start live detection to resume.")
-                    .apply()
-                showLatestResult()
-            }
-        }
         layout.addView(status)
         layout.addView(start)
         layout.addView(showOverlay)
@@ -92,6 +78,41 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         layout.addView(backgroundHelp)
         setContentView(layout)
         showLatestResult()
+    }
+
+    private fun startDetectionFlow() {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            prefs.edit().putBoolean("capture_after_overlay_permission", true).apply()
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            status.text = "Step 1/2: Allow PoolGuide to display over other apps. Return here afterwards; screen capture will then be requested automatically."
+            startActivityForResult(intent, requestOverlay)
+            return
+        }
+        enableGuidelineOverlay()
+        requestScreenCapture()
+    }
+
+    private fun enableGuidelineOverlay(): Boolean {
+        if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
+            prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
+            val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            status.text = "Allow PoolGuide to display over other apps, then return and tap Start detection."
+            startActivityForResult(intent, requestOverlay)
+            return false
+        }
+        startService(Intent(this, GuidelineOverlayService::class.java))
+        prefs.edit().putBoolean("overlay_requested", true).apply()
+        return true
+    }
+
+    private fun requestScreenCapture() {
+        status.text = "Step 2/2: Approve screen capture and select 8 Ball Pool (or the full screen). The transparent guideline overlay is already enabled."
+        val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
     }
 
     override fun onResume() {
@@ -114,8 +135,9 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         if (!result.isNullOrBlank()) {
             val running = prefs.getBoolean("capture_running", false)
             val state = prefs.getString("service_state", "Waiting to start detection.")
+            val overlay = if (prefs.getBoolean("overlay_requested", false)) "Overlay: ENABLED (waiting for visual lock if no line is visible)." else "Overlay: OFF."
             val runLabel = if (running) "RUNNING" else "STOPPED / WAITING"
-            status.text = "PoolGuide live status\n$runLabel\n$state\n\n$result\n\nCandidate positions are approximate; cue-ball identity is not confirmed yet."
+            status.text = "PoolGuide live status\n$runLabel\n$state\n$overlay\n\n$result\n\nThe guideline is confidence-gated: table, cue ball and cue-axis must be detected before a shot line is drawn."
         }
     }
 
@@ -128,16 +150,24 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
                 putExtra(CaptureService.EXTRA_RESULT_DATA, data)
             }
             startForegroundService(service)
-            status.text = "Screen permission granted. Waiting for first captured frame…"
+            status.text = "Screen permission granted. Overlay enabled; waiting for table, cue ball and cue-axis visual lock."
         } else if (requestCode == requestCapture) {
-            status.text = "Screen capture permission was not granted."
+            status.text = "Screen capture permission was not granted. Tap Start detection to try again."
         } else if (requestCode == requestOverlay) {
-            if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+            val granted = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+            if (granted) {
                 startService(Intent(this, GuidelineOverlayService::class.java))
                 prefs.edit().putBoolean("overlay_requested", true).apply()
-                status.text = "Cue-direction overlay enabled. It will appear only when a stable experimental cue line is detected."
+                val continueToCapture = prefs.getBoolean("capture_after_overlay_permission", false)
+                prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
+                if (continueToCapture) {
+                    requestScreenCapture()
+                } else {
+                    status.text = "Guideline overlay enabled. Tap Start detection to begin screen capture and visual detection."
+                }
             } else {
-                status.text = "Overlay permission was not granted. Live detection can still run without the overlay."
+                prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
+                status.text = "Overlay permission was not granted. The guideline cannot appear until this permission is enabled."
             }
         }
     }
