@@ -278,7 +278,7 @@ class CaptureService : Service() {
         val width = crop.width()
         val height = crop.height()
         require(width > 0 && height > 0) { "Empty image crop: ${crop}" }
-        val step = max(2, max(width, height) / 540)
+        val step = FrameSampling.step(width, height)
         val gridW = (width + step - 1) / step
         val gridH = (height + step - 1) / step
         val rgba = ByteArray(gridW * gridH * 4)
@@ -391,7 +391,7 @@ class CaptureService : Service() {
         val minAlpha = sample.minAlpha
         val maxAlpha = sample.maxAlpha
         val formatSummary = sample.formatSummary
-        val step = max(2, max(width, height) / 540)
+        val step = FrameSampling.step(width, height)
         val white = BooleanArray(gridW * gridH)
         val shaft = BooleanArray(gridW * gridH)
         for (i in white.indices) {
