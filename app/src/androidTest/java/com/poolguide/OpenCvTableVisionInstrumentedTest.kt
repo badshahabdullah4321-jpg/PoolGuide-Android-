@@ -39,6 +39,9 @@ class OpenCvTableVisionInstrumentedTest {
                 49 to 208, 250 to 208, 450 to 208
             )
             pockets.forEach { circle(pixels, width, height, it.first, it.second, 9, 15, 15, 17) }
+            // A wooden cue shaft ends at the plain-white cue ball. The stick
+            // line is drawn first so the ball occludes its tip as in gameplay.
+            line(pixels, width, height, 90, 118, 135, 118, 5, 205, 150, 90)
             // Plain-white cue ball plus two differently coloured object balls.
             circle(pixels, width, height, 145, 118, 10, 245, 245, 242)
             circle(pixels, width, height, 235, 118, 10, 205, 48, 48)
@@ -60,6 +63,10 @@ class OpenCvTableVisionInstrumentedTest {
                 kotlin.math.hypot((it.center.x - 0.13f).toDouble(), (it.center.y - 0.192f).toDouble()) < 0.025
             })
             assertNotNull("Plain-white cue ball should be classified for felt RGB=${felt.contentToString()}", result.cueBall)
+            assertNotNull("Cue-stick edge line should be detected for felt RGB=${felt.contentToString()}", result.cueLineAngle)
+            val cueAngle = result.cueLineAngle!!.toFloat()
+            assertTrue("Cue line should point along the stick axis", cueAngle < 12f || cueAngle > 348f)
+            assertTrue("Cue line should carry useful confidence", result.cueLineConfidence >= 0.55f)
         }
     }
 
@@ -76,6 +83,19 @@ class OpenCvTableVisionInstrumentedTest {
                 data[i + 2] = blue.toByte()
                 data[i + 3] = 0xFF.toByte()
             }
+        }
+    }
+
+    private fun line(
+        data: ByteArray, width: Int, height: Int,
+        x1: Int, y1: Int, x2: Int, y2: Int, thickness: Int,
+        red: Int, green: Int, blue: Int
+    ) {
+        val steps = maxOf(kotlin.math.abs(x2 - x1), kotlin.math.abs(y2 - y1)).coerceAtLeast(1)
+        for (i in 0..steps) {
+            val x = x1 + (x2 - x1) * i / steps
+            val y = y1 + (y2 - y1) * i / steps
+            circle(data, width, height, x, y, thickness / 2, red, green, blue)
         }
     }
 
