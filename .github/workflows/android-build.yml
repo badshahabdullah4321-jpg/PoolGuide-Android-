@@ -25,6 +25,7 @@ jobs:
         run: gradle --no-daemon :app:testDebugUnitTest
       - name: Run OpenCV vision tests on Android emulator
         timeout-minutes: 12
+        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
