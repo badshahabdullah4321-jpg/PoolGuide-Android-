@@ -48,6 +48,7 @@ class CaptureService : Service() {
     private var lastFrameBlank = false
     private var startHandled = false
     private val openCvVision = OpenCvTableVision()
+    private val tableDetectionGate = TableDetectionGate(requiredFrames = 3)
     private val liveShotEngine = LiveShotEngine()
     private val cueLineTemporalTracker = CueLineTemporalTracker()
     private val ballTemporalTracker = BallTemporalTracker()
@@ -421,6 +422,18 @@ class CaptureService : Service() {
             return "Live frame OK (${image.width}x${image.height}); ${formatSummary}; sampled=${sampled} RGB=${minChannel}..${maxChannel} alpha=${minAlpha}..${maxAlpha}. Captured pixels are blank/zero; vision detection paused."
         }
         val rawCvResult = try { openCvVision.detect(rgbaFrame, gridW, gridH) } catch (_: Exception) { null }
+        val tableConfirmed = tableDetectionGate.update(rawCvResult?.corners)
+        if (!tableConfirmed) {
+            ballTemporalTracker.reset()
+            cueLineTemporalTracker.reset()
+            getSharedPreferences("poolguide", MODE_PRIVATE).edit()
+                .putBoolean("overlay_valid", false)
+                .putString("overlay_segments", "")
+                .apply()
+            val reason = if (rawCvResult == null) openCvVision.lastFailureReason
+                else "Table quadrilateral seen; confirming same table across 3 consecutive frames."
+            return "Live frame OK (${width}x${height})\n${formatSummary}\nPOOL TABLE NOT CONFIRMED\nWhite-ball candidates: paused\n${reason}\nWaiting for the 8 Ball Pool table. Keep the full table visible; table colour is not restricted."
+        }
         val cvResult = rawCvResult?.let { raw ->
             val trackedBalls = ballTemporalTracker.update(raw.balls, gridW, gridH)
             val trackedCueBall = trackedBalls.filter {
