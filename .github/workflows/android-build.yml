@@ -22,6 +22,13 @@ jobs:
           gradle-version: "8.13"
       - name: Run unit tests
         run: gradle --no-daemon :app:testDebugUnitTest
+      - name: Run OpenCV vision tests on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          script: gradle --no-daemon :app:connectedDebugAndroidTest
       - name: Build debug APK
         run: gradle --no-daemon :app:assembleDebug
       - name: Verify APK and overlay service registration
