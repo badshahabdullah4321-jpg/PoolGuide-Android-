@@ -43,6 +43,9 @@ class OpenCvTableVisionInstrumentedTest {
             circle(pixels, width, height, 145, 118, 10, 245, 245, 242)
             circle(pixels, width, height, 235, 118, 10, 205, 48, 48)
             circle(pixels, width, height, 325, 154, 10, 45, 92, 210)
+            // A real object ball can sit close to a pocket; it must not be
+            // discarded merely because it is near the expected pocket centre.
+            circle(pixels, width, height, 65, 46, 7, 220, 180, 45)
 
             val result = OpenCvTableVision().detect(pixels, width, height)
             assertNotNull("Table quadrilateral should be detected for felt RGB=${felt.contentToString()}", result)
@@ -52,7 +55,10 @@ class OpenCvTableVisionInstrumentedTest {
             // not toward the black screen background outside the table.
             assertTrue("Top-left pocket should refine inward", result.pockets[0].x > result.corners[0].x && result.pockets[0].y > result.corners[0].y)
             assertTrue("Top-middle pocket should refine inward", result.pockets[1].y > (result.corners[0].y + result.corners[1].y) / 2f)
-            assertTrue("At least two ball circles should be found for felt RGB=${felt.contentToString()}", result.balls.size >= 2)
+            assertTrue("At least three ball circles should be found for felt RGB=${felt.contentToString()}", result.balls.size >= 3)
+            assertTrue("Ball near the top-left pocket should remain visible", result.balls.any {
+                kotlin.math.hypot((it.center.x - 0.13f).toDouble(), (it.center.y - 0.192f).toDouble()) < 0.025
+            })
             assertNotNull("Plain-white cue ball should be classified for felt RGB=${felt.contentToString()}", result.cueBall)
         }
     }
