@@ -290,7 +290,7 @@ class CaptureService : Service() {
             val limit = buffer.limit()
             val pixelStride = plane.pixelStride
             val rowStride = plane.rowStride
-            formatSummary = "format=RGBA_8888 planes=1 pixelStride=${pixelStride} rowStride=${rowStride} buffer=${base}..${limit} crop=${crop.left},${crop.top},${width}x${height}"
+            formatSummary = "format=RGBA_8888 planes=1 pixelStride=${pixelStride} rowStride=${rowStride} buffer=${base}..${limit} timestampNs=${image.timestamp} crop=${crop.left},${crop.top},${width}x${height}"
             for (gy in 0 until gridH) {
                 val y = min(height - 1, gy * step + step / 2) + crop.top
                 for (gx in 0 until gridW) {
@@ -319,7 +319,7 @@ class CaptureService : Service() {
             val yLimit = yb.limit(); val uLimit = ub.limit(); val vLimit = vb.limit()
             val yRow = yp.rowStride; val uRow = up.rowStride; val vRow = vp.rowStride
             val yPixel = yp.pixelStride; val uPixel = up.pixelStride; val vPixel = vp.pixelStride
-            formatSummary = "format=YUV_420_888 planes=3 Y(row=${yRow},pixel=${yPixel}) U(row=${uRow},pixel=${uPixel}) V(row=${vRow},pixel=${vPixel}) crop=${crop.left},${crop.top},${width}x${height}"
+            formatSummary = "format=YUV_420_888 planes=3 Y(row=${yRow},pixel=${yPixel},buf=${yBase}..${yLimit}) U(row=${uRow},pixel=${uPixel},buf=${uBase}..${uLimit}) V(row=${vRow},pixel=${vPixel},buf=${vBase}..${vLimit}) timestampNs=${image.timestamp} crop=${crop.left},${crop.top},${width}x${height}"
             for (gy in 0 until gridH) {
                 val y = min(height - 1, gy * step + step / 2) + crop.top
                 for (gx in 0 until gridW) {
@@ -570,9 +570,9 @@ class CaptureService : Service() {
             else -> "Cue stick: edge + shaft cross-check locked at ${stableCvCueLine.angleDegrees.toInt()}°."
         }
         return if (positions.isEmpty()) {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: 0\n${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
+            "Live frame OK (${width}x${height})\n${formatSummary}\nWhite-ball candidates: 0\n${cvSummary}\nKeep the full pool table visible; detection looks for solid-white round objects, independent of table colour."
         } else {
-            "Live frame OK (${width}x${height})\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + "\n\n$cvSummary" + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
+            "Live frame OK (${width}x${height})\n${formatSummary}\nWhite-ball candidates: ${positions.size}\n${positions.joinToString("\n")}\n\nBest cue-ball candidate: x=${(candidates[bestIndex].first * 100).toInt()}%, y=${(candidates[bestIndex].second * 100).toInt()}% (white-fill score ${(candidateWhiteCoverage.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%, rank score ${(candidateScores.getOrNull(bestIndex)?.times(100f)?.toInt() ?: 0)}%; not confirmed)." + "\n\n$cvSummary" + (directionLine?.let { "\n\n$it" } ?: "\n\nCue-shaft line: no reliable proposal yet.")
         }
     }
 
