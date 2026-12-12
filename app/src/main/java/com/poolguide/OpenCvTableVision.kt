@@ -22,7 +22,7 @@ class OpenCvTableVision {
  fun detect(bytes:ByteArray,w:Int,h:Int):Result? {
   lastFailureReason=""
   if(w<64||h<64||bytes.size!=w*h*4){lastFailureReason="Invalid frame dimensions or RGBA buffer";return null}
-  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val hue=Mat();val saturation=Mat();val enhanced=Mat();val blur=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat()
+  val src=Mat(h,w,CvType.CV_8UC4);val rgb=Mat();val gray=Mat();val hsv=Mat();val hue=Mat();val saturation=Mat();val enhanced=Mat();val blur=Mat();val rawBlur=Mat();val rawEdges=Mat();val edges=Mat();val input=Mat();val hierarchy=Mat()
   try {
    src.put(0,0,bytes)
    Imgproc.cvtColor(src,gray,Imgproc.COLOR_RGBA2GRAY)
@@ -32,10 +32,17 @@ class OpenCvTableVision {
    // Retry with lower Canny thresholds when the initial edge map is nearly empty.
    Imgproc.equalizeHist(gray,enhanced)
    Imgproc.GaussianBlur(enhanced,blur,Size(5.0,5.0),1.2)
+   // Histogram equalization can flatten a simple scene with only a few colours.
+   // Preserve the original luminance edges as a second independent edge map.
+   Imgproc.GaussianBlur(gray,rawBlur,Size(5.0,5.0),1.2)
    Imgproc.Canny(blur,edges,30.0,90.0)
+   Imgproc.Canny(rawBlur,rawEdges,30.0,90.0)
+   Core.bitwise_or(edges,rawEdges,edges)
    var edgePixels=Core.countNonZero(edges)
    if(edgePixels<max(30,(w.toLong()*h/2500L).toInt())){
     Imgproc.Canny(blur,edges,12.0,36.0)
+    Imgproc.Canny(rawBlur,rawEdges,12.0,36.0)
+    Core.bitwise_or(edges,rawEdges,edges)
     edgePixels=Core.countNonZero(edges)
    }
    if(edgePixels>0){
@@ -174,7 +181,7 @@ class OpenCvTableVision {
    val line=cue?.let{cueLine(edges,it.center,it.radius*w,w,h,tableW)}
    val result=Result(quad.map{P((it.x/w).toFloat(),(it.y/h).toFloat())},balls,pockets,cue,line?.first,line?.second ?: 0f,pocketConfidence)
    mask.release();polygon.release();roi.release();return result
-  }finally{src.release();rgb.release();gray.release();hsv.release();hue.release();saturation.release();enhanced.release();blur.release();edges.release();input.release();hierarchy.release()}
+  }finally{src.release();rgb.release();gray.release();hsv.release();hue.release();saturation.release();enhanced.release();blur.release();rawBlur.release();rawEdges.release();edges.release();input.release();hierarchy.release()}
  }
  private fun nearPocket(q:List<Point>,x:Double,y:Double,radius:Double):Boolean {
   fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
