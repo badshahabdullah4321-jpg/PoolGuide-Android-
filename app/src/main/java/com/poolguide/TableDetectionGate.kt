@@ -25,7 +25,7 @@ class TableDetectionGate(private val requiredFrames: Int = 3, private val maxCor
         val consistent = prior != null && prior.size == 4 &&
             corners.indices.all { i ->
                 hypot((corners[i].x - prior[i].x).toDouble(),
-                    (corners[i].y - prior[i].y).toDouble()) <= maxCornerDrift
+                    (corners[i].y - prior[i].y).toDouble()) <= maxCornerDrift.toDouble()
             }
         stableFrames = if (consistent) stableFrames + 1 else 1
         previous = corners.toList()
