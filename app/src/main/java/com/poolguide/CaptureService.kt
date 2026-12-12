@@ -405,7 +405,7 @@ class CaptureService : Service() {
             val neutralShaft = brightest in 85..225 && brightest - darkest <= 36
             shaft[i] = woodTone || neutralShaft
         }
-        if (sampled == 0 || maxChannel == 0) {
+        if (sampled == 0 || maxChannel == 0 || allZeroYuvPlanes) {
             ballTemporalTracker.reset()
             cueLineTemporalTracker.reset()
             getSharedPreferences("poolguide", MODE_PRIVATE).edit().putBoolean("overlay_valid", false).apply()
