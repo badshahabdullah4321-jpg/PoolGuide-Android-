@@ -151,4 +151,4 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
         val resultText = result ?: "No capture result yet. Start detection to begin."
         status.text = "PoolGuide live status\n$runLabel\n$state\n$overlayState\n\n$resultText\n\nOverlay health and shot-guideline detection are separate: a running overlay does not mean the cue line has been detected."
     }
-
+}
