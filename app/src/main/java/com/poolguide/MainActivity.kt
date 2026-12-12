@@ -127,48 +127,26 @@ class MainActivity : Activity(), SharedPreferences.OnSharedPreferenceChangeListe
     }
 
     override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if (key == "last_result" || key == "capture_running" || key == "service_state") showLatestResult()
+        if (key == "last_result" || key == "capture_running" || key == "service_state" ||\n            key == "overlay_service_running" || key == "overlay_window_attached" ||\n            key == "overlay_service_error" || key == "overlay_service_state" || key == "overlay_requested") showLatestResult()
     }
 
     private fun showLatestResult() {
         val result = prefs.getString("last_result", null)
-        if (!result.isNullOrBlank()) {
-            val running = prefs.getBoolean("capture_running", false)
-            val state = prefs.getString("service_state", "Waiting to start detection.")
-            val overlay = if (prefs.getBoolean("overlay_requested", false)) "Overlay: ENABLED (waiting for visual lock if no line is visible)." else "Overlay: OFF."
-            val runLabel = if (running) "RUNNING" else "STOPPED / WAITING"
-            status.text = "PoolGuide live status\n$runLabel\n$state\n$overlay\n\n$result\n\nThe guideline is confidence-gated: table, cue ball and cue-axis must be detected before a shot line is drawn."
+        val running = prefs.getBoolean("capture_running", false)
+        val state = prefs.getString("service_state", "Waiting to start detection.")
+        val permission = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+        val windowAttached = prefs.getBoolean("overlay_window_attached", false)
+        val overlayRunning = prefs.getBoolean("overlay_service_running", false)
+        val overlayError = prefs.getString("overlay_service_error", "") ?: ""
+        val overlayState = when {
+            !permission -> "Overlay: PERMISSION OFF — enable Display over other apps."
+            windowAttached && overlayRunning -> "Overlay: RUNNING — Android confirms the transparent window is attached."
+            overlayError.isNotBlank() -> "Overlay: FAILED — $overlayError"
+            prefs.getBoolean("overlay_requested", false) -> "Overlay: START REQUESTED, but window attachment is NOT confirmed yet."
+            else -> "Overlay: NOT STARTED."
         }
+        val runLabel = if (running) "RUNNING" else "STOPPED / WAITING"
+        val resultText = result ?: "No capture result yet. Start detection to begin."
+        status.text = "PoolGuide live status\n$runLabel\n$state\n$overlayState\n\n$resultText\n\nOverlay health and shot-guideline detection are separate: a running overlay does not mean the cue line has been detected."
     }
 
-    @Deprecated("Deprecated by Android; retained for broad device compatibility")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
-            val service = Intent(this, CaptureService::class.java).apply {
-                putExtra(CaptureService.EXTRA_RESULT_CODE, resultCode)
-                putExtra(CaptureService.EXTRA_RESULT_DATA, data)
-            }
-            startForegroundService(service)
-            status.text = "Screen permission granted. Overlay enabled; waiting for table, cue ball and cue-axis visual lock."
-        } else if (requestCode == requestCapture) {
-            status.text = "Screen capture permission was not granted. Tap Start detection to try again."
-        } else if (requestCode == requestOverlay) {
-            val granted = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
-            if (granted) {
-                startService(Intent(this, GuidelineOverlayService::class.java))
-                prefs.edit().putBoolean("overlay_requested", true).apply()
-                val continueToCapture = prefs.getBoolean("capture_after_overlay_permission", false)
-                prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
-                if (continueToCapture) {
-                    requestScreenCapture()
-                } else {
-                    status.text = "Guideline overlay enabled. Tap Start detection to begin screen capture and visual detection."
-                }
-            } else {
-                prefs.edit().putBoolean("capture_after_overlay_permission", false).apply()
-                status.text = "Overlay permission was not granted. The guideline cannot appear until this permission is enabled."
-            }
-        }
-    }
-}
