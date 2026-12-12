@@ -431,7 +431,7 @@ class CaptureService : Service() {
                 "; pocket dark-region evidence: " + cvResult.pocketConfidence.count { it >= 0.30f } + "/6 (positions estimated from rail geometry)." +
                 (cvResult.cueBall?.let { " Brightest ball candidate: x=" + (it.center.x*100).toInt() + "%, y=" + (it.center.y*100).toInt() + "%." } ?: " Cue-ball circle not confirmed.") +
                 (stableCvCueLine?.let { " Cue-axis temporal lock: " + it.frames + " frames at " + it.angleDegrees.toInt() + "°." } ?: " Cue-axis: waiting for 3 consistent frames.") +
-                (liveShot?.let { " Live geometry: " + it.event + "; target=" + (it.targetBall ?: "none") + "; pocket=" + (it.pocket ?: "none") + "." } ?: " Live shot geometry: waiting for a stable cue-axis and table detection.")
+                (liveShot?.let { " Live geometry: " + it.event + "; target=" + (it.targetBall ?: "none") + "; pocket=" + (it.pocket ?: "none") + "; plan=" + it.note + "." } ?: " Live shot geometry: waiting for a stable cue-axis and table detection.")
         }
         // Do not assume a green table: candidate filtering below uses ball geometry
         // and solid-white coverage, regardless of the felt/table theme.
