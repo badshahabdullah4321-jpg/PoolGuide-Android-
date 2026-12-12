@@ -122,12 +122,15 @@ class OpenCvTableVision {
    fun mid(a:Point,b:Point)=Point((a.x+b.x)/2,(a.y+b.y)/2)
    val pocketLocations=listOf(quad[0],mid(quad[0],quad[1]),quad[1],quad[2],mid(quad[2],quad[3]),quad[3])
    val pocketDetections=pocketLocations.map { expected ->
-    val pr=max(4,(minR*2.2).toInt())
+    val pr=max(6,(minR*4.0).toInt())
     var total=0;var dark=0;var weightSum=0.0;var weightedX=0.0;var weightedY=0.0
     for(py in max(0,(expected.y-pr).toInt())..min(h-1,(expected.y+pr).toInt())){
      for(px in max(0,(expected.x-pr).toInt())..min(w-1,(expected.x+pr).toInt())){
       val ox=px-expected.x;val oy=py-expected.y
       if(ox*ox+oy*oy>pr.toDouble()*pr.toDouble())continue
+      // Only count pixels on the playing-area side of the table boundary.
+      // Otherwise the dark screen/background outside a corner looks like a pocket.
+      if(!inside(quad,px.toDouble(),py.toDouble()))continue
       val value=gray.get(py,px)?.getOrNull(0)?:continue
       total++
       if(value<75.0){
@@ -143,6 +146,7 @@ class OpenCvTableVision {
       for(px in max(0,(expected.x-pr).toInt())..min(w-1,(expected.x+pr).toInt())){
        val ox=px-expected.x;val oy=py-expected.y
        if(ox*ox+oy*oy>pr.toDouble()*pr.toDouble())continue
+       if(!inside(quad,px.toDouble(),py.toDouble()))continue
        if((gray.get(py,px)?.getOrNull(0)?:255.0)<75.0){
         minDarkX=min(minDarkX,px);maxDarkX=max(maxDarkX,px)
         minDarkY=min(minDarkY,py);maxDarkY=max(maxDarkY,py)
