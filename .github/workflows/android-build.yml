@@ -49,18 +49,26 @@ jobs:
           gradle-version: "8.13"
       - name: Run OpenCV vision tests on a fresh Android emulator
         timeout-minutes: 20
-        continue-on-error: true
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           arch: x86_64
           profile: pixel_2
           script: gradle --no-daemon --rerun-tasks :app:connectedDebugAndroidTest
+      - name: Upload instrumented test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-test-reports-${{ matrix.attempt }}
+          path: |
+            app/build/reports/androidTests/**
+            app/build/outputs/androidTest-results/**
+          if-no-files-found: warn
 
   build:
     name: Build and verify debug APK
     runs-on: ubuntu-latest
-    needs: [unit-tests]
+    needs: [unit-tests, vision-tests]
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
