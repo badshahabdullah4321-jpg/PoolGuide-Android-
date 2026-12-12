@@ -87,10 +87,13 @@ class CaptureService : Service() {
                     if (width <= 0 || height <= 0) return
                     handler?.post {
                         if (width == captureWidth && height == captureHeight) return@post
+                        var replacement: ImageReader? = null
                         try {
-                            val replacement = createCaptureReader(width, height, activeImageFormat)
-                            virtualDisplay?.resize(width, height, captureDensity)
-                            virtualDisplay?.setSurface(replacement.surface)
+                            replacement = createCaptureReader(width, height, activeImageFormat)
+                            val display = virtualDisplay
+                                ?: throw IllegalStateException("Virtual display is unavailable during resize")
+                            display.resize(width, height, captureDensity)
+                            display.setSurface(replacement.surface)
                             val old = reader
                             reader = replacement
                             captureWidth = width
@@ -101,9 +104,14 @@ class CaptureService : Service() {
                                 .putString("last_result", "Capture resized to ${width}x${height}; format=${formatName(activeImageFormat)}.")
                                 .apply()
                         } catch (e: Exception) {
+                            replacement?.close()
                             getSharedPreferences("poolguide", MODE_PRIVATE).edit()
-                                .putString("last_result", "Capture resize failed: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
+                                .putBoolean("capture_running", false)
+                                .putBoolean("overlay_valid", false)
+                                .putString("service_state", "Screen capture stopped because display resize failed.")
+                                .putString("last_result", "Capture resize failed; detection stopped safely: ${e.javaClass.simpleName}: ${e.message ?: "no details"}")
                                 .apply()
+                            stopSelf()
                         }
                     }
                 }
