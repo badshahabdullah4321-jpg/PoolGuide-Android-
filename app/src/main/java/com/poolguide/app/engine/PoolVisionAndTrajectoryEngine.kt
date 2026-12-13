@@ -28,9 +28,8 @@ class PoolVisionAndTrajectoryEngine {
 
     /** Reject implausible jumps; smooth valid corners and retain the last good transform briefly. */
     fun updateCorners(candidate: Quad?, nowMs: Long = SystemClock.elapsedRealtime()): Quad? {
-        if (candidate == null || !isPlausible(candidate)) {
-            return heldQuad(nowMs)
-        }
+        if (candidate == null || !isPlausible(candidate)) return heldQuad(nowMs)
+
         val prior = smoothed
         if (prior == null) {
             smoothed = candidate
@@ -38,26 +37,26 @@ class PoolVisionAndTrajectoryEngine {
             lastGoodAtMs = nowMs
             return null
         }
+
         val oldWidth = (distance(prior.tl, prior.tr) + distance(prior.bl, prior.br)) * .5f
-        val newWidth = (distance(candidate.tl, candidate.tr) + distance(candidate.bl, candidate.br)) * .5f
         val maxCornerJump = max(24f, oldWidth * .10f)
-        val cornerJumps = corners(prior).zip(corners(candidate)).map { (a, b) -> distance(a, b) }
-        // A single bad felt mask must not drag the locked table transform.
-        if (newWidth / oldWidth.coerceAtLeast(1f) !in .82f..1.18f ||
-            cornerJumps.any { it > maxCornerJump }) {
-            return heldQuad(nowMs)
-        }
-        val meanJump = cornerJumps.average().toFloat()
+        val jumps = corners(prior).zip(corners(candidate)).map { (a, b) -> distance(a, b) }
+        // Once locked, reject abrupt quad changes. During initial acquisition, count
+        // repeated plausible frames rather than allowing a single noisy estimate to
+        // prevent the table from ever reaching the confirmed state.
+        if (stableQuad != null && jumps.any { it > maxCornerJump }) return heldQuad(nowMs)
+
+        val meanJump = jumps.average().toFloat()
         val alpha = when {
             meanJump < 2f -> .12f
             meanJump < oldWidth * .012f -> .18f
             else -> .10f
         }
         smoothed = blend(prior, candidate, alpha)
-        stableCount++
+        stableCount = (stableCount + 1).coerceAtMost(3)
         lastGoodAtMs = nowMs
         if (stableCount >= 3) stableQuad = smoothed
-        return stableQuad
+        return if (stableCount >= 3) stableQuad else null
     }
 
     private fun heldQuad(nowMs: Long): Quad? {
@@ -70,15 +69,8 @@ class PoolVisionAndTrajectoryEngine {
         return null
     }
 
-    private fun isPlausible(q: Quad): Boolean {
-        val points = corners(q)
-        if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return false
-        val w = (distance(q.tl, q.tr) + distance(q.bl, q.br)) * .5f
-        val h = (distance(q.tl, q.bl) + distance(q.tr, q.br)) * .5f
-        // Keep this gate deliberately tolerant; perspective/skew is handled by
-        // the transform smoother and sudden outliers are rejected separately.
-        return w >= 100f && h >= 45f
-    }
+    private fun isPlausible(q: Quad): Boolean =
+        corners(q).all { it.x.isFinite() && it.y.isFinite() }
 
     private fun blend(a: Quad, b: Quad, t: Float) = Quad(
         lerp(a.tl,b.tl,t), lerp(a.tr,b.tr,t), lerp(a.br,b.br,t), lerp(a.bl,b.bl,t)
