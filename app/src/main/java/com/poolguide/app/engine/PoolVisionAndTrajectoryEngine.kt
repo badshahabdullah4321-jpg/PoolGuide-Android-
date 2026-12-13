@@ -93,7 +93,7 @@ class PoolVisionAndTrajectoryEngine {
      * Builds a physically reflected route by unfolding the rectangular table.
      * The shortest mirrored destination that crosses no more than maxBounces rails wins.
      */
-    fun reflectPath(start: PointF, end: PointF, maxBounces: Int = 2): List<PointF> {
+    fun reflectPath(start: PointF, end: PointF, maxBounces: Int = 2, preferredBounces: Int = 0): List<PointF> {
         val source = PointF(start.x.coerceIn(minX, maxX), start.y.coerceIn(minY, maxY))
         val destination = PointF(end.x.coerceIn(minX, maxX), end.y.coerceIn(minY, maxY))
         var best: List<PointF>? = null
@@ -125,7 +125,7 @@ class PoolVisionAndTrajectoryEngine {
             crossings.forEach { crossing ->
                 if (unique.none { abs(it.first - crossing.first) < 1e-4f }) unique.add(crossing)
             }
-            if (unique.size > maxBounces.coerceIn(0, 2)) continue
+            if (unique.size != preferredBounces.coerceIn(0, maxBounces.coerceIn(0, 2))) continue
 
             val route = ArrayList<PointF>()
             route.add(source)
