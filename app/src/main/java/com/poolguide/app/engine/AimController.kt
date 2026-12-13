@@ -66,7 +66,22 @@ class AimController(
         val cueDy = best.ghost.y - cueN.y
         val cueLength = hypot(cueDx, cueDy).coerceAtLeast(.001f)
         val cueDirection = PointF(cueDx / cueLength, cueDy / cueLength)
-        val cueContinuation = geometry.traceRailBounces(best.ghost, cueDirection, 2)
+        val objectDx = best.pocket.x - best.center.x
+        val objectDy = best.pocket.y - best.center.y
+        val objectLength = hypot(objectDx, objectDy).coerceAtLeast(.001f)
+        val objectDirection = PointF(objectDx / objectLength, objectDy / objectLength)
+        // Equal-mass collision approximation: retain the cue ball's tangential component.
+        val normalComponent = cueDirection.x * objectDirection.x + cueDirection.y * objectDirection.y
+        val deflectionX = cueDirection.x - normalComponent * objectDirection.x
+        val deflectionY = cueDirection.y - normalComponent * objectDirection.y
+        val deflectionLength = hypot(deflectionX, deflectionY)
+        val cueContinuation = if (deflectionLength > .06f) {
+            geometry.traceRailBounces(
+                best.ghost,
+                PointF(deflectionX / deflectionLength, deflectionY / deflectionLength),
+                2
+            )
+        } else emptyList()
         val cueBounceNormalized = listOf(cueN, best.ghost) + cueContinuation
 
         val primaryTargetPath = geometry.reflectPath(best.center, best.pocket, 2, 0)
