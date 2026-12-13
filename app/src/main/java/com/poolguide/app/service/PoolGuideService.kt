@@ -103,8 +103,10 @@ class PoolGuideService : Service() {
         screenH = metrics.heightPixels
 
         val scale = 640f / maxOf(screenW, screenH).toFloat()
-        procW = (screenW * scale).toInt().coerceAtLeast(320)
-        procH = (screenH * scale).toInt().coerceAtLeast(320)
+        // Keep the virtual-display aspect ratio identical to the physical screen.
+        // A 320px minimum on portrait phones widened the capture and shifted overlay geometry.
+        procW = (screenW * scale).toInt().coerceAtLeast(2)
+        procH = (screenH * scale).toInt().coerceAtLeast(2)
 
         captureThread = HandlerThread("PoolGuideVisionThread").apply { start() }
         captureHandler = Handler(captureThread!!.looper)
