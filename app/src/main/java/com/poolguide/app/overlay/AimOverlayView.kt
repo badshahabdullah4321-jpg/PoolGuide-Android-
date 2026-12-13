@@ -19,8 +19,8 @@ class AimOverlayView(context: Context) : View(context) {
     @Volatile
     private var state = FrameOverlayState()
 
-    // Display-only expansion (~1.5% of bounding diagonal)
-    private val overlayExpansionRatio = 0.015f
+    // Use the detected table coordinates directly; do not artificially expand or shift the frame.
+    private val overlayExpansionRatio = 0f
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
