@@ -59,7 +59,6 @@ class FrameDetector {
         val active = BooleanArray(gridWidth * gridHeight)
         val colors = IntArray(gridWidth * gridHeight)
         for (sample in sampled) {
-            if (!insideQuad(PointF(sample.x.toFloat(), sample.y.toFloat()), quad)) continue
             if (isBallPixel(sample.color)) {
                 val gx = sample.x / stride
                 val gy = sample.y / stride
