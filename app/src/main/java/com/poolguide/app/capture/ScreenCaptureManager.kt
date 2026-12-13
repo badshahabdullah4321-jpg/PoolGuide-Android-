@@ -61,7 +61,7 @@ class ScreenCaptureManager(
                 val padded=Bitmap.createBitmap(paddedWidth,height,Bitmap.Config.ARGB_8888)
                 padded.copyPixelsFromBuffer(plane.buffer)
                 val frame=Bitmap.createBitmap(padded,0,0,width,height)
-                if (frame !== padded) padded.recycle()
+                padded.recycle()
                 onFrame(frame)
             } catch (_:Throwable) {
             } finally { image.close() }

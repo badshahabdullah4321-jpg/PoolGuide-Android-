@@ -12,12 +12,11 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.poolguide.app.service.OverlayService
 
-class MainActivity : ComponentActivity() {
+class MainActivity : Activity() {
     private var startAfterOverlay=false
     private val projectionLauncher=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if(result.resultCode==RESULT_OK && result.data!=null) {

@@ -19,22 +19,29 @@ class FrameDetector {
         val stride=max(4,min(w,h)/90)
         var minX=w; var minY=h; var maxX=0; var maxY=0; var felt=0
         val samples=ArrayList<Sample>()
+        val feltPoints=ArrayList<PointF>()
         var y=0
         while(y<h) {
             var x=0
             while(x<w) {
                 val c=bitmap.getPixel(x,y)
-                if (isFelt(c)) { minX=min(minX,x); minY=min(minY,y); maxX=max(maxX,x); maxY=max(maxY,y); felt++ }
+                if (isFelt(c)) {
+                    minX=min(minX,x); minY=min(minY,y); maxX=max(maxX,x); maxY=max(maxY,y); felt++
+                    feltPoints.add(PointF(x.toFloat(),y.toFloat()))
+                }
                 samples.add(Sample(x,y,c))
                 x+=stride
             }
             y+=stride
         }
         if (felt < 80 || maxX-minX < w*.25f || maxY-minY < h*.18f) return Detection(null, emptyList())
-        val quad=PoolVisionAndTrajectoryEngine.Quad(
-            PointF(minX.toFloat(),minY.toFloat()), PointF(maxX.toFloat(),minY.toFloat()),
-            PointF(maxX.toFloat(),maxY.toFloat()), PointF(minX.toFloat(),maxY.toFloat())
-        )
+        // Estimate the four perspective corners from the felt boundary's diagonal extrema.
+        // This is more faithful than an axis-aligned rectangle for a rotated game table.
+        val tl=feltPoints.minByOrNull { it.x+it.y } ?: PointF(minX.toFloat(),minY.toFloat())
+        val tr=feltPoints.maxByOrNull { it.x-it.y } ?: PointF(maxX.toFloat(),minY.toFloat())
+        val br=feltPoints.maxByOrNull { it.x+it.y } ?: PointF(maxX.toFloat(),maxY.toFloat())
+        val bl=feltPoints.minByOrNull { it.x-it.y } ?: PointF(minX.toFloat(),maxY.toFloat())
+        val quad=PoolVisionAndTrajectoryEngine.Quad(tl,tr,br,bl)
         val candidates=samples.filter { s ->
             s.x in minX..maxX && s.y in minY..maxY && !isFelt(s.color) && isBallLike(s.color)
         }
