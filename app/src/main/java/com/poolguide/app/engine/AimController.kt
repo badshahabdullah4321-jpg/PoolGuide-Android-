@@ -5,6 +5,7 @@ import com.poolguide.app.model.AimGuidance
 import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.FrameOverlayState
 import com.poolguide.app.model.TableState
+import kotlin.math.abs
 import kotlin.math.hypot
 
 class AimController(
