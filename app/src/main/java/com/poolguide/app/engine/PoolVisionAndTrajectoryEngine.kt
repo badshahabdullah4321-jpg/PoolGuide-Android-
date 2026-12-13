@@ -111,12 +111,12 @@ class PoolVisionAndTrajectoryEngine {
             if (hypot(dx, dy) < 1e-6f) continue
             val crossings = ArrayList<Pair<Float, Boolean>>()
             for (k in -3..3) {
-                val boundary = if (k % 2 == 0) minX + (k + if (k >= 0) 1 else 0) * width else minX + (k + 1) * width
+                val boundary = minX + k * width
                 val t = (boundary - source.x) / dx
                 if (t > 1e-5f && t < 1f - 1e-5f) crossings.add(t to true)
             }
             for (k in -3..3) {
-                val boundary = if (k % 2 == 0) minY + (k + if (k >= 0) 1 else 0) * height else minY + (k + 1) * height
+                val boundary = minY + k * height
                 val t = (boundary - source.y) / dy
                 if (t > 1e-5f && t < 1f - 1e-5f) crossings.add(t to false)
             }
@@ -150,7 +150,7 @@ class PoolVisionAndTrajectoryEngine {
     private fun mirroredImage(value: Float, low: Float, high: Float, tile: Int): Float {
         val span = high - low
         return if (tile % 2 == 0) low + tile * span + (value - low)
-        else low + (tile + 1) * span + (high - value)
+        else low + tile * span + (high - value)
     }
 
     private fun foldCoordinate(value: Float, low: Float, high: Float): Float {
