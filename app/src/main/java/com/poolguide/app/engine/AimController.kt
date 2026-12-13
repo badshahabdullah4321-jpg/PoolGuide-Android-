@@ -46,7 +46,7 @@ class AimController(
                 val pocketDistance = hypot(px0, py0).coerceAtLeast(.001f)
                 val px = px0 / pocketDistance; val py = py0 / pocketDistance
                 val ghost = PointF(target.x - px * ballDiameterN, target.y - py * ballDiameterN)
-                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) continue
+                if (ghost.x !in .01f.. .99f || ghost.y !in .01f.. .99f) continue
                 val cueDx = ghost.x - cueN.x; val cueDy = ghost.y - cueN.y
                 val cueDistance = hypot(cueDx, cueDy).coerceAtLeast(.001f)
                 val ux = cueDx / cueDistance; val uy = cueDy / cueDistance
@@ -78,17 +78,17 @@ class AimController(
         // is the ghost-ball impact location, so the white geometry remains anchored
         // even when the target path is a thin cut.
         val deflection = if (tangentLength > .08f) {
-            val tx = tangentX / tangentLength * .105f
-            val ty = tangentY / tangentLength * .105f
-            val before = PointF((best.ghost.x - tx).coerceIn(.02f, .98f), (best.ghost.y - ty).coerceIn(.03f, .97f))
-            val after = PointF((best.ghost.x + tx).coerceIn(.02f, .98f), (best.ghost.y + ty).coerceIn(.03f, .97f))
+            val tx = tangentX / tangentLength * .035f
+            val ty = tangentY / tangentLength * .035f
+            val before = PointF((best.ghost.x - tx).coerceIn(.01f, .99f), (best.ghost.y - ty).coerceIn(.01f, .99f))
+            val after = PointF((best.ghost.x + tx).coerceIn(.01f, .99f), (best.ghost.y + ty).coerceIn(.01f, .99f))
             listOf(geometry.tableToScreen(before, quad), impactScreen, geometry.tableToScreen(after, quad))
         } else emptyList()
 
         fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
         val primary = geometry.reflectPath(best.center, best.pocket, 2, 0)
-        val oneBank = geometry.reflectPath(best.center, best.pocket, 2, 1)
-        val twoBank = geometry.reflectPath(best.center, best.pocket, 2, 2)
+        val oneBank = geometry.reflectPath(best.center, best.pocket, 2, 1).takeIf { it.size > 2 }.orEmpty()
+        val twoBank = geometry.reflectPath(best.center, best.pocket, 2, 2).takeIf { it.size > 2 }.orEmpty()
         val cuePath = listOf(cueN, best.ghost) + if (tangentLength > .08f) geometry.traceRailBounces(
             best.ghost, PointF(tangentX / tangentLength, tangentY / tangentLength), 2
         ) else emptyList()

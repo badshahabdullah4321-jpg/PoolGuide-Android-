@@ -47,6 +47,6 @@ class PoolVisionAndTrajectoryEngineTest {
         assertEquals(2, direct.size)
         assertEquals(3, oneBank.size)
         assertTrue(twoBankContacts.size <= 2)
-        assertTrue(twoBankContacts.all { it.x in .02f.. .98f && it.y in .03f.. .97f })
+        assertTrue(twoBankContacts.all { it.x in 0f..1f && it.y in 0f..1f })
     }
 }

@@ -21,9 +21,10 @@ class PoolVisionAndTrajectoryEngine {
     private var lastGoodAtMs = 0L
     private val holdWindowMs = 550L
 
+    // Coordinates are normalized to the already-inset inner playfield.
     val pockets = listOf(
-        PointF(.02f, .03f), PointF(.50f, .02f), PointF(.98f, .03f),
-        PointF(.02f, .97f), PointF(.50f, .98f), PointF(.98f, .97f)
+        PointF(0f, 0f), PointF(.50f, 0f), PointF(1f, 0f),
+        PointF(0f, 1f), PointF(.50f, 1f), PointF(1f, 1f)
     )
 
     /** Reject implausible jumps; smooth valid corners and retain the last good transform briefly. */
@@ -88,25 +89,25 @@ class PoolVisionAndTrajectoryEngine {
     /** Return up to two true inner-rail contacts, reflecting both velocity axes as required. */
     fun traceRailBounces(start: PointF, direction: PointF, maxBounces: Int = 2): List<PointF> {
         val out = ArrayList<PointF>()
-        var x = start.x.coerceIn(.02f, .98f)
-        var y = start.y.coerceIn(.03f, .97f)
+        var x = start.x.coerceIn(0f, 1f)
+        var y = start.y.coerceIn(0f, 1f)
         var dx = direction.x
         var dy = direction.y
         repeat(maxBounces.coerceIn(0, 2)) {
             val tx = when {
-                dx > 1e-6f -> (.98f - x) / dx
-                dx < -1e-6f -> (.02f - x) / dx
+                dx > 1e-6f -> (1f - x) / dx
+                dx < -1e-6f -> (0f - x) / dx
                 else -> Float.POSITIVE_INFINITY
             }
             val ty = when {
-                dy > 1e-6f -> (.97f - y) / dy
-                dy < -1e-6f -> (.03f - y) / dy
+                dy > 1e-6f -> (1f - y) / dy
+                dy < -1e-6f -> (0f - y) / dy
                 else -> Float.POSITIVE_INFINITY
             }
             val t = min(tx, ty)
             if (!t.isFinite() || t <= 1e-6f) return out
-            x = (x + dx * t).coerceIn(.02f, .98f)
-            y = (y + dy * t).coerceIn(.03f, .97f)
+            x = (x + dx * t).coerceIn(0f, 1f)
+            y = (y + dy * t).coerceIn(0f, 1f)
             val hitX = tx <= ty + 1e-5f
             val hitY = ty <= tx + 1e-5f
             out.add(PointF(x, y))
@@ -122,7 +123,7 @@ class PoolVisionAndTrajectoryEngine {
      * accept only paths with exactly the requested number of rail contacts.
      */
     fun reflectPath(start: PointF, end: PointF, maxBounces: Int = 2, preferredBounces: Int = 0): List<PointF> {
-        val lx=.02f; val hx=.98f; val ly=.03f; val hy=.97f
+        val lx=0f; val hx=1f; val ly=0f; val hy=1f
         val sx=((start.x-lx)/(hx-lx)).coerceIn(0f,1f)
         val sy=((start.y-ly)/(hy-ly)).coerceIn(0f,1f)
         val ex=((end.x-lx)/(hx-lx)).coerceIn(0f,1f)
@@ -162,8 +163,7 @@ class PoolVisionAndTrajectoryEngine {
             val length=pts.zipWithNext().sumOf { (a,b)->distance(a,b).toDouble() }.toFloat()
             if(length<bestLength){bestLength=length;best=pts}
         }
-        return best ?: listOf(PointF(start.x.coerceIn(lx,hx),start.y.coerceIn(ly,hy)),
-            PointF(end.x.coerceIn(lx,hx),end.y.coerceIn(ly,hy)))
+        return best ?: emptyList()
     }
 
     private fun fold01(v: Float): Float {
