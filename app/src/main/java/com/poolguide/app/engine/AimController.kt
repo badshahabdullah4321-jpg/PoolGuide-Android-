@@ -5,7 +5,7 @@ import com.poolguide.app.model.AimGuidance
 import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.FrameOverlayState
 import com.poolguide.app.model.TableState
-import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.hypot
 
 class AimController(
@@ -13,47 +13,77 @@ class AimController(
     private val geometry: PoolVisionAndTrajectoryEngine = PoolVisionAndTrajectoryEngine()
 ) {
     fun process(bitmap: android.graphics.Bitmap): FrameOverlayState {
-        val detection=detector.detect(bitmap)
-        val quad=geometry.updateCorners(detection.quad) ?: return FrameOverlayState(statusText="Finding stable table…")
-        val cue=detection.balls.filter{it.kind==BallKind.CUE}.minByOrNull{it.radius} ?: return FrameOverlayState(TableState.CONFIRMED,"Cue ball not found")
-        val targets=detection.balls.filter{it.kind!=BallKind.CUE}
-        if(targets.isEmpty()) return FrameOverlayState(TableState.CONFIRMED,"Waiting for target balls")
-        val cueN=detector.screenToNormalizedTable(cue.center,quad) ?: return FrameOverlayState(TableState.CONFIRMED,"Calibrating table")
-        val target=targets.minByOrNull { ball ->
-            val n=detector.screenToNormalizedTable(ball.center,quad) ?: PointF(2f,2f)
-            val dist=hypot(n.x-cueN.x,n.y-cueN.y)
-            val pocketScore=geometry.pockets.minOf{p -> absAnglePenalty(n,cueN,p)}
-            dist + pocketScore*.35f
-        } ?: return FrameOverlayState(TableState.CONFIRMED,"Waiting for target")
-        val targetN=detector.screenToNormalizedTable(target.center,quad) ?: return FrameOverlayState(TableState.CONFIRMED)
-        val dx=targetN.x-cueN.x; val dy=targetN.y-cueN.y
-        val len=hypot(dx,dy).coerceAtLeast(.001f)
-        val ux=dx/len; val uy=dy/len
-        val impactN=PointF(targetN.x-ux*.035f,targetN.y-uy*.035f)
-        val pocket=geometry.pockets.minByOrNull{p->hypot(p.x-targetN.x,p.y-targetN.y)}!!
-        val pocketAligned=absAnglePenalty(targetN,cueN,pocket)<.28f
-        val primaryN=geometry.reflectPath(targetN,pocket)
-        val alternatePocket=geometry.pockets.filter{it!=pocket}.minByOrNull{hypot(it.x-targetN.x,it.y-targetN.y)}!!
-        val alternateN=geometry.reflectPath(targetN,alternatePocket)
-        val cueBounceN=listOf(cueN)+geometry.traceRailBounces(impactN,PointF(ux,uy),2)
-        fun map(points:List<PointF>)=points.map{geometry.tableToScreen(it,quad)}
-        val guidance=AimGuidance(
-            cueStartScreen=cue.center,
-            targetCenterScreen=target.center,
-            impactPointScreen=geometry.tableToScreen(impactN,quad),
-            cueLineScreen=listOf(cue.center,geometry.tableToScreen(impactN,quad)),
-            cueBounceScreen=map(cueBounceN),
-            targetPathScreen=map(primaryN),
-            altTargetPathScreen=map(alternateN),
-            pocketLikely=pocketAligned
-        )
-        return FrameOverlayState(TableState.CONFIRMED,"Aim guide active",guidance,target.center)
-    }
+        val detection = detector.detect(bitmap)
+        val quad = geometry.updateCorners(detection.quad)
+            ?: return FrameOverlayState(statusText = "Finding stable table…")
+        val cue = detection.balls.filter { it.kind == BallKind.CUE }
+            .maxByOrNull { it.confidence }
+            ?: return FrameOverlayState(TableState.CONFIRMED, "Cue ball not found")
 
-    private fun absAnglePenalty(target:PointF,cue:PointF,pocket:PointF):Float {
-        val ax=target.x-cue.x; val ay=target.y-cue.y
-        val bx=pocket.x-target.x; val by=pocket.y-target.y
-        val al=hypot(ax,ay).coerceAtLeast(.001f); val bl=hypot(bx,by).coerceAtLeast(.001f)
-        return (1f-((ax*bx+ay*by)/(al*bl)).coerceIn(-1f,1f))
+        val cueN = detector.screenToNormalizedTable(cue.center, quad)
+            ?: return FrameOverlayState(TableState.CONFIRMED, "Calibrating table")
+        val candidates = detection.balls.filter { it.kind != BallKind.CUE }
+        if (candidates.isEmpty()) {
+            return FrameOverlayState(TableState.CONFIRMED, "Waiting for target balls")
+        }
+
+        data class Shot(val ball: com.poolguide.app.model.DetectedBall, val center: PointF,
+                        val pocket: PointF, val ghost: PointF, val score: Float, val cutAngle: Float)
+
+        val shots = candidates.mapNotNull { ball ->
+            val target = detector.screenToNormalizedTable(ball.center, quad) ?: return@mapNotNull null
+            geometry.pockets.map { pocket ->
+                val pocketDx = pocket.x - target.x
+                val pocketDy = pocket.y - target.y
+                val pocketDistance = hypot(pocketDx, pocketDy).coerceAtLeast(.001f)
+                val px = pocketDx / pocketDistance
+                val py = pocketDy / pocketDistance
+                // Ghost-ball contact point: cue center should arrive one ball diameter behind target.
+                val ghost = PointF(target.x - px * .038f, target.y - py * .038f)
+                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) return@map null
+                val cueDx = ghost.x - cueN.x
+                val cueDy = ghost.y - cueN.y
+                val cueDistance = hypot(cueDx, cueDy).coerceAtLeast(.001f)
+                val dot = ((cueDx / cueDistance) * px + (cueDy / cueDistance) * py)
+                    .coerceIn(-1f, 1f)
+                val cutAngle = acos(dot)
+                val score = cueDistance + cutAngle * .22f + pocketDistance * .10f
+                Shot(ball, target, pocket, ghost, score, cutAngle)
+            }
+        }.flatten()
+
+        val best = shots.minByOrNull { it.score }
+            ?: return FrameOverlayState(TableState.CONFIRMED, "No clear pocket path")
+        val alternatePocket = geometry.pockets
+            .filter { it != best.pocket }
+            .minByOrNull { pocket ->
+                val dx = pocket.x - best.center.x
+                val dy = pocket.y - best.center.y
+                hypot(dx, dy)
+            } ?: best.pocket
+
+        val cueDx = best.ghost.x - cueN.x
+        val cueDy = best.ghost.y - cueN.y
+        val cueLength = hypot(cueDx, cueDy).coerceAtLeast(.001f)
+        val cueDirection = PointF(cueDx / cueLength, cueDy / cueLength)
+        val cueContinuation = geometry.traceRailBounces(best.ghost, cueDirection, 2)
+        val cueBounceNormalized = listOf(cueN, best.ghost) + cueContinuation
+
+        val primaryTargetPath = geometry.reflectPath(best.center, best.pocket, 2, 0)
+        val alternateTargetPath = geometry.reflectPath(best.center, alternatePocket, 2, 1)
+        fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
+
+        val impactScreen = geometry.tableToScreen(best.ghost, quad)
+        val guidance = AimGuidance(
+            cueStartScreen = cue.center,
+            targetCenterScreen = best.ball.center,
+            impactPointScreen = impactScreen,
+            cueLineScreen = listOf(cue.center, impactScreen),
+            cueBounceScreen = toScreen(cueBounceNormalized),
+            targetPathScreen = toScreen(primaryTargetPath),
+            altTargetPathScreen = toScreen(alternateTargetPath),
+            pocketLikely = best.cutAngle < .42f
+        )
+        return FrameOverlayState(TableState.CONFIRMED, "Aim guide active", guidance, best.ball.center)
     }
 }
