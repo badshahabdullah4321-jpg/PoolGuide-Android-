@@ -74,9 +74,15 @@ class AimController(
         val tangentY = cueDirection.y - normal * objectDirection.y
         val tangentLength = hypot(tangentX, tangentY)
         val impactScreen = geometry.tableToScreen(best.ghost, quad)
+        // Show the tangent on both sides of the contact point. The middle point
+        // is the ghost-ball impact location, so the white geometry remains anchored
+        // even when the target path is a thin cut.
         val deflection = if (tangentLength > .08f) {
-            val end = PointF(best.ghost.x + tangentX / tangentLength * .115f, best.ghost.y + tangentY / tangentLength * .115f)
-            listOf(impactScreen, geometry.tableToScreen(end, quad))
+            val tx = tangentX / tangentLength * .105f
+            val ty = tangentY / tangentLength * .105f
+            val before = PointF((best.ghost.x - tx).coerceIn(.02f, .98f), (best.ghost.y - ty).coerceIn(.03f, .97f))
+            val after = PointF((best.ghost.x + tx).coerceIn(.02f, .98f), (best.ghost.y + ty).coerceIn(.03f, .97f))
+            listOf(geometry.tableToScreen(before, quad), impactScreen, geometry.tableToScreen(after, quad))
         } else emptyList()
 
         fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
