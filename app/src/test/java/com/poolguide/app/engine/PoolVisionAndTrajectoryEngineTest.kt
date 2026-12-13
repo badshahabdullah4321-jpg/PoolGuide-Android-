@@ -43,7 +43,7 @@ class PoolVisionAndTrajectoryEngineTest {
         val end = PointF(.80f, .40f)
         val direct = engine.reflectPath(start, end, 2, 0)
         val oneBank = engine.reflectPath(start, end, 2, 1)
-        val twoBankContacts = engine.traceRailBounces(start, PointF(.8f, .4f), 2)
+        val twoBankContacts = engine.traceRailBounces(start, PointF(.4f, .8f), 2)
         assertEquals(2, direct.size)
         assertEquals(3, oneBank.size)
         assertEquals(2, twoBankContacts.size)
