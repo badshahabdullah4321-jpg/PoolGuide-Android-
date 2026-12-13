@@ -47,7 +47,7 @@ class PoolVisionAndTrajectoryEngine {
             confirmed.tr.x - confirmed.tl.x, confirmed.tr.y - confirmed.tl.y
         ).coerceAtLeast(1f)
         val tolerancePx = max(3f, tableScale * .018f)
-        val close = confirmed != null && corners(confirmed).zip(corners(next)).all { (a, b) ->
+        val close = prior != null && corners(prior).zip(corners(next)).all { (a, b) ->
             hypot(a.x - b.x, a.y - b.y) <= tolerancePx
         }
         stableCount = if (close) stableCount + 1 else if (confirmed == null) 1 else 1
