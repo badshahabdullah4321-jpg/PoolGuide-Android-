@@ -233,7 +233,7 @@ class FrameDetector {
 
     private fun chooseCue(candidates: List<DetectedBall>, radius: Float, tableWidth: Float, nowMs: Long): DetectedBall? {
         val prior = previousCue
-        val maxJump = (tableWidth * .045f).coerceAtLeast(radius * 2.5f)
+        val maxJump = (tableWidth * .04f).coerceAtMost(radius * 2.0f).coerceAtLeast(radius * 1.5f)
         val best = candidates.maxByOrNull { candidate ->
             var score = candidate.confidence
             if (prior != null && nowMs - previousCueAtMs <= 500L) {
