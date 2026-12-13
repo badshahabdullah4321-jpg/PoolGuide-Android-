@@ -124,7 +124,7 @@ class FrameDetector {
             val whiteRatio = componentColors.count { isWhite(it) }.toFloat() / componentColors.size
             val saturatedRatio = componentColors.count { saturation(it) > .34f }.toFloat() / componentColors.size
             val kind = when {
-                whiteRatio >= .62f -> BallKind.CUE
+                whiteRatio >= .68f && saturatedRatio < .14f -> BallKind.CUE
                 whiteRatio >= .16f && saturatedRatio >= .12f -> BallKind.STRIPED
                 else -> BallKind.SOLID
             }
