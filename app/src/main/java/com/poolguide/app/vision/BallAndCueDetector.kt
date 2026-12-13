@@ -161,7 +161,47 @@ class BallAndCueDetector(context: Context) {
         hsv.release()
         rgb.release()
 
-        return detectedBalls to cueDetection
+        // Keep only the white cue ball and the first object ball intersected by its aim ray.
+        // This prevents the overlay/tracker from treating every table ball as a guidance target.
+        val cueBall = detectedBalls
+            .filter { it.kind == BallKind.CUE_WHITE }
+            .minByOrNull { ball ->
+                val cueScreen = cueDetection?.cueBallScreen
+                if (cueScreen == null) -1f else hypot(
+                    ball.screenPos.x - cueScreen.x,
+                    ball.screenPos.y - cueScreen.y
+                )
+            }
+
+        if (cueBall == null) return emptyList<DetectedBall>() to cueDetection
+        if (cueDetection == null) return listOf(cueBall) to null
+
+        val aimX = cueDetection.aimDirTable.x * 2f
+        val aimY = cueDetection.aimDirTable.y
+        val aimLength = hypot(aimX, aimY).coerceAtLeast(1e-5f)
+        val dirX = aimX / aimLength
+        val dirY = aimY / aimLength
+        val ballDiameterMetric = 0.096f
+
+        val targetBall = detectedBalls
+            .filter { it.kind != BallKind.CUE_WHITE }
+            .mapNotNull { ball ->
+                val dx = (ball.tablePos.x - cueBall.tablePos.x) * 2f
+                val dy = ball.tablePos.y - cueBall.tablePos.y
+                val projection = dx * dirX + dy * dirY
+                if (projection <= 0f) return@mapNotNull null
+                val crossTrack = abs(dx * dirY - dy * dirX)
+                if (crossTrack >= ballDiameterMetric) return@mapNotNull null
+                val contactDistance = projection - sqrt(
+                    (ballDiameterMetric * ballDiameterMetric - crossTrack * crossTrack).coerceAtLeast(0f)
+                )
+                if (contactDistance <= 0f) null else contactDistance to ball
+            }
+            .minByOrNull { it.first }
+            ?.second
+
+        val guidanceBalls = if (targetBall != null) listOf(cueBall, targetBall) else listOf(cueBall)
+        return guidanceBalls to cueDetection
     }
 
     private fun classifyBallPatch(
