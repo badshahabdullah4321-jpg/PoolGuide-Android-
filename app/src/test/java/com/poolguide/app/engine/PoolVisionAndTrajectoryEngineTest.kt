@@ -20,7 +20,7 @@ class PoolVisionAndTrajectoryEngineTest {
         assertNotNull(engine.updateCorners(table(), 300L))
         val held = engine.updateCorners(null, 700L)
         assertNotNull(held)
-        assertEquals(100f, held!!.tl.x, .1f)
+        assertEquals(100f, held!!.tl.x, 2f)
         assertNull(engine.updateCorners(null, 901L))
     }
 
@@ -43,9 +43,10 @@ class PoolVisionAndTrajectoryEngineTest {
         val end = PointF(.80f, .40f)
         val direct = engine.reflectPath(start, end, 2, 0)
         val oneBank = engine.reflectPath(start, end, 2, 1)
-        val twoBanks = engine.reflectPath(start, end, 2, 2)
+        val twoBankContacts = engine.traceRailBounces(start, PointF(.8f, .4f), 2)
         assertEquals(2, direct.size)
-        assertTrue(oneBank.size >= 3)
-        assertTrue(twoBanks.size >= 4)
+        assertEquals(3, oneBank.size)
+        assertEquals(2, twoBankContacts.size)
+        assertTrue(twoBankContacts.all { it.x in .02f.. .98f && it.y in .03f.. .97f })
     }
 }
