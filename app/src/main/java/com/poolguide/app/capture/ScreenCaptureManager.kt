@@ -23,69 +23,110 @@ class ScreenCaptureManager(
     private val onFrame: (Bitmap) -> Unit,
     private val onStopped: () -> Unit
 ) {
-    private var thread: HandlerThread?=null
-    private var handler: Handler?=null
-    private var projection: MediaProjection?=null
-    private var virtualDisplay: VirtualDisplay?=null
-    private var reader: ImageReader?=null
-    private val running=AtomicBoolean(false)
-    private var lastFrameAt=0L
-    private val callback=object:MediaProjection.Callback() {
-        override fun onStop() { stopInternal(false); onStopped() }
-    }
+    private var thread: HandlerThread? = null
+    private var handler: Handler? = null
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var reader: ImageReader? = null
+    private val running = AtomicBoolean(false)
+    private var lastFrameAt = 0L
 
-    fun start() {
-        if(running.get()) return
-        val wm=context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        val metrics=DisplayMetrics()
-        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
-        val width=metrics.widthPixels; val height=metrics.heightPixels; val density=metrics.densityDpi
-        val manager=context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val mp=manager.getMediaProjection(resultCode,resultData) ?: error("MediaProjection consent token was rejected")
-        projection=mp
-        thread=HandlerThread("PoolAimCapture").also{it.start()}
-        handler=Handler(thread!!.looper)
-        mp.registerCallback(callback,handler)
-        reader=ImageReader.newInstance(width,height,PixelFormat.RGBA_8888,2)
-        reader!!.setOnImageAvailableListener({ source ->
-            if(!running.get()) return@setOnImageAvailableListener
-            val now=SystemClock.elapsedRealtime()
-            if(now-lastFrameAt<100L) { source.acquireLatestImage()?.close(); return@setOnImageAvailableListener }
-            lastFrameAt=now
-            val image=source.acquireLatestImage() ?: return@setOnImageAvailableListener
-            try {
-                val plane=image.planes[0]
-                val pixelStride=plane.pixelStride
-                val rowPadding=plane.rowStride-pixelStride*width
-                val paddedWidth=width+rowPadding/pixelStride
-                val padded=Bitmap.createBitmap(paddedWidth,height,Bitmap.Config.ARGB_8888)
-                padded.copyPixelsFromBuffer(plane.buffer)
-                val frame=Bitmap.createBitmap(padded,0,0,width,height)
-                if (frame !== padded) padded.recycle()
-                onFrame(frame)
-            } catch (_:Throwable) {
-            } finally { image.close() }
-        },handler)
-        virtualDisplay=mp.createVirtualDisplay("PoolAimGuideCapture",width,height,density,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader!!.surface,null,handler)
-        running.set(true)
-    }
-
-    fun stop() { stopInternal(true) }
-    private fun stopInternal(stopProjection:Boolean) {
-        if(!running.getAndSet(false) && projection==null) return
-        try { reader?.setOnImageAvailableListener(null,null) } catch (_:Throwable) {}
-        try { virtualDisplay?.release() } catch (_:Throwable) {}
-        virtualDisplay=null
-        try { reader?.close() } catch (_:Throwable) {}
-        reader=null
-        val mp=projection
-        projection=null
-        if(mp!=null) {
-            try { mp.unregisterCallback(callback) } catch (_:Throwable) {}
-            if(stopProjection) try { mp.stop() } catch (_:Throwable) {}
+    private val callback = object : MediaProjection.Callback() {
+        override fun onStop() {
+            stopInternal(false)
+            onStopped()
         }
-        thread?.quitSafely()
-        thread=null; handler=null
+    }
+
+    @Synchronized
+    fun start() {
+        if (running.get()) return
+        try {
+            val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            val metrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            val width = metrics.widthPixels
+            val height = metrics.heightPixels
+            val density = metrics.densityDpi
+            require(width > 0 && height > 0) { "Invalid display dimensions" }
+
+            val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            val mp = manager.getMediaProjection(resultCode, resultData)
+                ?: error("MediaProjection consent token was rejected")
+            projection = mp
+
+            val captureThread = HandlerThread("PoolAimCapture").also { it.start() }
+            thread = captureThread
+            val captureHandler = Handler(captureThread.looper)
+            handler = captureHandler
+
+            // Android 14+ requires a registered callback before creating the display.
+            mp.registerCallback(callback, captureHandler)
+            val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3)
+            reader = imageReader
+            running.set(true)
+            imageReader.setOnImageAvailableListener({ source ->
+                if (!running.get()) {
+                    source.acquireLatestImage()?.close()
+                    return@setOnImageAvailableListener
+                }
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastFrameAt < 100L) {
+                    source.acquireLatestImage()?.close()
+                    return@setOnImageAvailableListener
+                }
+                lastFrameAt = now
+                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                var frame: Bitmap? = null
+                try {
+                    val plane = image.planes[0]
+                    val pixelStride = plane.pixelStride
+                    val rowPadding = plane.rowStride - pixelStride * width
+                    val paddedWidth = width + rowPadding / pixelStride
+                    val padded = Bitmap.createBitmap(paddedWidth, height, Bitmap.Config.ARGB_8888)
+                    padded.copyPixelsFromBuffer(plane.buffer)
+                    frame = Bitmap.createBitmap(padded, 0, 0, width, height)
+                    if (frame !== padded) padded.recycle()
+                    onFrame(frame)
+                    frame = null // ownership transferred to onFrame
+                } catch (_: Throwable) {
+                    frame?.recycle()
+                } finally {
+                    image.close()
+                }
+            }, captureHandler)
+
+            virtualDisplay = mp.createVirtualDisplay(
+                "PoolAimGuideCapture", width, height, density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.surface, null, captureHandler
+            ) ?: error("Unable to create screen capture display")
+        } catch (failure: Throwable) {
+            stopInternal(true)
+            throw failure
+        }
+    }
+
+    fun stop() = stopInternal(true)
+
+    @Synchronized
+    private fun stopInternal(stopProjection: Boolean) {
+        running.set(false)
+        try { reader?.setOnImageAvailableListener(null, null) } catch (_: Throwable) {}
+        try { virtualDisplay?.release() } catch (_: Throwable) {}
+        virtualDisplay = null
+        try { reader?.close() } catch (_: Throwable) {}
+        reader = null
+
+        val mp = projection
+        projection = null
+        if (mp != null) {
+            try { mp.unregisterCallback(callback) } catch (_: Throwable) {}
+            if (stopProjection) try { mp.stop() } catch (_: Throwable) {}
+        }
+        try { thread?.quitSafely() } catch (_: Throwable) {}
+        thread = null
+        handler = null
     }
 }
