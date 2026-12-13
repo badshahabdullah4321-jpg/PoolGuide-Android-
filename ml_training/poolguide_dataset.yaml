@@ -1,0 +1,11 @@
+path: ./dataset
+train: images/train
+val: images/val
+
+names:
+  0: table_surface
+  1: pocket
+  2: cue_ball
+  3: solid_ball
+  4: striped_ball
+  5: cue_stick
