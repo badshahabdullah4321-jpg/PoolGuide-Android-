@@ -86,9 +86,12 @@ class AimController(
         } else emptyList()
 
         fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
-        val primary = geometry.reflectPath(best.center, best.pocket, 2, 0)
-        val oneBank = geometry.reflectPath(best.center, best.pocket, 2, 1).takeIf { it.size > 2 }.orEmpty()
-        val twoBank = geometry.reflectPath(best.center, best.pocket, 2, 2).takeIf { it.size > 2 }.orEmpty()
+        val objectPath = geometry.reflectPath(best.center, best.pocket, 2, 0)
+        val primary = if (objectPath.isNotEmpty()) listOf(best.ghost) + objectPath.drop(1) else emptyList()
+        val oneBankPath = geometry.reflectPath(best.center, best.pocket, 2, 1).takeIf { it.size > 2 }.orEmpty()
+        val twoBankPath = geometry.reflectPath(best.center, best.pocket, 2, 2).takeIf { it.size > 2 }.orEmpty()
+        val oneBank = if (oneBankPath.isNotEmpty()) listOf(best.ghost) + oneBankPath.drop(1) else emptyList()
+        val twoBank = if (twoBankPath.isNotEmpty()) listOf(best.ghost) + twoBankPath.drop(1) else emptyList()
         val cuePath = listOf(cueN, best.ghost) + if (tangentLength > .08f) geometry.traceRailBounces(
             best.ghost, PointF(tangentX / tangentLength, tangentY / tangentLength), 2
         ) else emptyList()
