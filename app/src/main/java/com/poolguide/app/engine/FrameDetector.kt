@@ -181,10 +181,12 @@ class FrameDetector {
         }
         var best: DetectedBall? = null
         var bestScore = .60f
-        var y = minY + radius.toInt()
-        while (y <= maxY - radius.toInt()) {
-            var x = minX + radius.toInt()
-            while (x <= maxX - radius.toInt()) {
+        // Search all the way to the inner-rail edge. A cue ball may be clipped
+        // by the rail; requiring a full radius of inset silently discarded it.
+        var y = minY
+        while (y <= maxY) {
+            var x = minX
+            while (x <= maxX) {
                 if (isWhite(bitmap.getPixel(x, y))) {
                     var coreWhite = 0
                     var innerWhite = 0
@@ -203,7 +205,10 @@ class FrameDetector {
                         for ((ox, oy) in outerOffsets) {
                             val sx = (x + ox).toInt().coerceIn(0, bitmap.width - 1)
                             val sy = (y + oy).toInt().coerceIn(0, bitmap.height - 1)
-                            if (!isWhite(bitmap.getPixel(sx, sy))) outerBoundary++
+                            // Ignore samples outside the image/table footprint: a
+                            // clipped circle cannot provide a complete outer ring.
+                            if (sx in minX..maxX && sy in minY..maxY &&
+                                !isWhite(bitmap.getPixel(sx, sy))) outerBoundary++
                         }
                         val score = .42f * (coreWhite / 8f) + .36f * (innerWhite / 12f) + .22f * (outerBoundary / 12f)
                         val prior = previousCue
