@@ -71,21 +71,18 @@ class PoolVisionAndTrajectoryEngine {
     }
 
     private fun isPlausible(q: Quad): Boolean {
+        val points = corners(q)
+        if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return false
         val w = (distance(q.tl, q.tr) + distance(q.bl, q.br)) * .5f
-        val h = (distance(q.bl, q.tl) + distance(q.br, q.tr)) * .5f
+        val h = (distance(q.tl, q.bl) + distance(q.tr, q.br)) * .5f
         if (w < 100f || h < 45f) return false
-        val ratio = w / h.coerceAtLeast(1f)
-        val area = abs((q.tl.x*q.tr.y + q.tr.x*q.br.y + q.br.x*q.bl.y + q.bl.x*q.tl.y) -
-            (q.tl.y*q.tr.x + q.tr.y*q.br.x + q.br.y*q.bl.x + q.bl.y*q.tl.x)) * .5f
-        if (ratio !in 1.35f..2.70f || area < 5000f) return false
-        // Convex winding and non-crossing edges.
-        val cross = corners(q).indices.map { i ->
-            val a = corners(q)[i]
-            val b = corners(q)[(i+1)%4]
-            val c = corners(q)[(i+2)%4]
-            (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)
-        }
-        return cross.all { it > 0f } || cross.all { it < 0f }
+        val ratio = w / h
+        if (ratio !in 1.20f..3.00f) return false
+        val twiceArea = abs(
+            q.tl.x*q.tr.y + q.tr.x*q.br.y + q.br.x*q.bl.y + q.bl.x*q.tl.y -
+            q.tl.y*q.tr.x - q.tr.y*q.br.x - q.br.y*q.tl.x - q.bl.y*q.tl.x
+        )
+        return twiceArea >= 10_000f
     }
 
     private fun blend(a: Quad, b: Quad, t: Float) = Quad(
@@ -104,21 +101,28 @@ class PoolVisionAndTrajectoryEngine {
     /** Return up to two true inner-rail contacts, reflecting both velocity axes as required. */
     fun traceRailBounces(start: PointF, direction: PointF, maxBounces: Int = 2): List<PointF> {
         val out = ArrayList<PointF>()
-        var x = start.x.coerceIn(.02f,.98f)
-        var y = start.y.coerceIn(.03f,.97f)
+        var x = start.x.coerceIn(.02f, .98f)
+        var y = start.y.coerceIn(.03f, .97f)
         var dx = direction.x
         var dy = direction.y
-        repeat(maxBounces.coerceIn(0,2)) {
-            val tx = if (dx > 1e-6f) (.98f-x)/dx else if (dx < -1e-6f) (.02f-x)/dx else Float.POSITIVE_INFINITY
-            val ty = if (dy > 1e-6f) (.97f-y)/dy else if (dy < -1e-6f) (.03f-y)/dy else Float.POSITIVE_INFINITY
-            val t = min(tx.takeIf { it > 1e-6f } ?: Float.POSITIVE_INFINITY,
-                ty.takeIf { it > 1e-6f } ?: Float.POSITIVE_INFINITY)
-            if (!t.isFinite() || t <= 0f) return out
-            x += dx*t; y += dy*t
-            val hitX = abs(tx-t) < 1e-4f
-            val hitY = abs(ty-t) < 1e-4f
-            x=x.coerceIn(.02f,.98f); y=y.coerceIn(.03f,.97f)
-            out.add(PointF(x,y))
+        repeat(maxBounces.coerceIn(0, 2)) {
+            val tx = when {
+                dx > 1e-6f -> (.98f - x) / dx
+                dx < -1e-6f -> (.02f - x) / dx
+                else -> Float.POSITIVE_INFINITY
+            }
+            val ty = when {
+                dy > 1e-6f -> (.97f - y) / dy
+                dy < -1e-6f -> (.03f - y) / dy
+                else -> Float.POSITIVE_INFINITY
+            }
+            val t = min(tx, ty)
+            if (!t.isFinite() || t <= 1e-6f) return out
+            x = (x + dx * t).coerceIn(.02f, .98f)
+            y = (y + dy * t).coerceIn(.03f, .97f)
+            val hitX = tx <= ty + 1e-5f
+            val hitY = ty <= tx + 1e-5f
+            out.add(PointF(x, y))
             if (hitX) dx = -dx
             if (hitY) dy = -dy
         }
