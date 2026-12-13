@@ -104,10 +104,33 @@ class AimController(
             deflectionLineScreen = deflection,
             pocketLikely = best.cutAngle < .42f
         )
-        return FrameOverlayState(TableState.CONFIRMED, "Aim guide active", guidance, best.ball.center).also {
+        val priorGuidance = lastGuidance?.guidance.takeIf { nowMs - lastGuidanceAtMs <= 550L }
+        val stableGuidance = if (priorGuidance != null) smoothGuidance(priorGuidance, guidance, .30f) else guidance
+        return FrameOverlayState(TableState.CONFIRMED, "Aim guide active", stableGuidance, best.ball.center).also {
             lastGuidance = it
             lastGuidanceAtMs = nowMs
         }
+    }
+
+    /** Smooth all same-topology screen-space endpoints to suppress frame-to-frame line jitter. */
+    private fun smoothGuidance(previous: AimGuidance, current: AimGuidance, alpha: Float): AimGuidance {
+        fun point(a: PointF, b: PointF) = PointF(
+            a.x + (b.x - a.x) * alpha,
+            a.y + (b.y - a.y) * alpha
+        )
+        fun path(a: List<PointF>, b: List<PointF>): List<PointF> =
+            if (a.size == b.size) a.indices.map { point(a[it], b[it]) } else b
+        return current.copy(
+            cueStartScreen = point(previous.cueStartScreen, current.cueStartScreen),
+            targetCenterScreen = point(previous.targetCenterScreen, current.targetCenterScreen),
+            impactPointScreen = point(previous.impactPointScreen, current.impactPointScreen),
+            cueLineScreen = path(previous.cueLineScreen, current.cueLineScreen),
+            cueBounceScreen = path(previous.cueBounceScreen, current.cueBounceScreen),
+            targetPathScreen = path(previous.targetPathScreen, current.targetPathScreen),
+            altTargetPathScreen = path(previous.altTargetPathScreen, current.altTargetPathScreen),
+            orangeTargetPathScreen = path(previous.orangeTargetPathScreen, current.orangeTargetPathScreen),
+            deflectionLineScreen = path(previous.deflectionLineScreen, current.deflectionLineScreen)
+        )
     }
 
     private fun isBlocked(
