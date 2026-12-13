@@ -32,7 +32,7 @@ class AimController(
 
         val shots = candidates.mapNotNull { ball ->
             val target = detector.screenToNormalizedTable(ball.center, quad) ?: return@mapNotNull null
-            geometry.pockets.map { pocket ->
+            geometry.pockets.mapNotNull { pocket ->
                 val pocketDx = pocket.x - target.x
                 val pocketDy = pocket.y - target.y
                 val pocketDistance = hypot(pocketDx, pocketDy).coerceAtLeast(.001f)
@@ -40,7 +40,7 @@ class AimController(
                 val py = pocketDy / pocketDistance
                 // Ghost-ball contact point: cue center should arrive one ball diameter behind target.
                 val ghost = PointF(target.x - px * .038f, target.y - py * .038f)
-                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) return@map null
+                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) return@mapNotNull null
                 val cueDx = ghost.x - cueN.x
                 val cueDy = ghost.y - cueN.y
                 val cueDistance = hypot(cueDx, cueDy).coerceAtLeast(.001f)
