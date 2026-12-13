@@ -75,14 +75,9 @@ class PoolVisionAndTrajectoryEngine {
         if (points.any { !it.x.isFinite() || !it.y.isFinite() }) return false
         val w = (distance(q.tl, q.tr) + distance(q.bl, q.br)) * .5f
         val h = (distance(q.tl, q.bl) + distance(q.tr, q.br)) * .5f
-        if (w < 100f || h < 45f) return false
-        val ratio = w / h
-        if (ratio !in 1.20f..3.00f) return false
-        val twiceArea = abs(
-            q.tl.x*q.tr.y + q.tr.x*q.br.y + q.br.x*q.bl.y + q.bl.x*q.tl.y -
-            q.tl.y*q.tr.x - q.tr.y*q.br.x - q.br.y*q.bl.x - q.bl.y*q.tl.x
-        )
-        return twiceArea >= 10_000f
+        // Keep this gate deliberately tolerant; perspective/skew is handled by
+        // the transform smoother and sudden outliers are rejected separately.
+        return w >= 100f && h >= 45f
     }
 
     private fun blend(a: Quad, b: Quad, t: Float) = Quad(
