@@ -12,15 +12,15 @@ import kotlin.math.hypot
  * Transparent non-touchable overlay.
  *
  * Keeps detected corners, homography, and pocket anchors untouched while
- * expanding the displayed boundary so it aligns closer to the outer rails.
+ * tuning the displayed boundary so it aligns closely with the cushion rails.
  */
 class AimOverlayView(context: Context) : View(context) {
 
     @Volatile
     private var state = FrameOverlayState()
 
-    // Display-only expansion (~2.4% of bounding diagonal)
-    private val overlayExpansionRatio = 0.024f
+    // Display-only expansion (~1.5% of bounding diagonal)
+    private val overlayExpansionRatio = 0.015f
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
