@@ -35,25 +35,21 @@ class PoolVisionAndTrajectoryEngine {
                 null
             }
         }
-        if (!isPlausible(candidate)) {
-            return if (stableQuad != null && nowMs - lastGoodAtMs <= holdWindowMs) stableQuad else null
-        }
         val prior = smoothed
         val next = if (prior == null) candidate else blend(prior, candidate, .18f)
-        val confirmed = stableQuad
-        val tableScale = if (confirmed == null) hypot(
-            next.tr.x - next.tl.x, next.tr.y - next.tl.y
-        ).coerceAtLeast(1f) else hypot(
-            confirmed.tr.x - confirmed.tl.x, confirmed.tr.y - confirmed.tl.y
-        ).coerceAtLeast(1f)
-        val tolerancePx = max(3f, tableScale * .018f)
-        val close = prior != null && corners(prior).zip(corners(next)).all { (a, b) ->
+        val tableScale = hypot(next.tr.x - next.tl.x, next.tr.y - next.tl.y).coerceAtLeast(1f)
+        val tolerancePx = max(3f, tableScale * .035f)
+        val close = prior != null && corners(prior).zip(corners(candidate)).all { (a, b) ->
             hypot(a.x - b.x, a.y - b.y) <= tolerancePx
         }
-        stableCount = if (close) stableCount + 1 else if (confirmed == null) 1 else 1
+        stableCount = when {
+            prior == null -> 1
+            close -> stableCount + 1
+            else -> 1
+        }
         smoothed = next
         lastGoodAtMs = nowMs
-        if (stableCount >= 3 || confirmed != null) stableQuad = next
+        if (stableCount >= 3 || stableQuad != null) stableQuad = next
         return if (stableCount >= 3 || stableQuad != null) stableQuad else null
     }
 
@@ -99,31 +95,58 @@ class PoolVisionAndTrajectoryEngine {
         val lowX = .02f; val highX = .98f; val lowY = .03f; val highY = .97f
         val source = PointF(start.x.coerceIn(lowX, highX), start.y.coerceIn(lowY, highY))
         val destination = PointF(end.x.coerceIn(lowX, highX), end.y.coerceIn(lowY, highY))
+        val banks = preferredBounces.coerceIn(0, maxBounces.coerceIn(0, 2))
+        if (banks == 0) return listOf(source, destination)
+
         var best: List<PointF>? = null
         var bestLength = Float.POSITIVE_INFINITY
-        val width = highX - lowX; val height = highY - lowY
-        for (tileX in -2..2) for (tileY in -2..2) {
-            val image = PointF(mirroredImage(destination.x, lowX, highX, tileX), mirroredImage(destination.y, lowY, highY, tileY))
-            val dx = image.x - source.x; val dy = image.y - source.y
-            if (hypot(dx, dy) < 1e-6f) continue
-            val crossings = ArrayList<Pair<Float, Boolean>>()
-            for (k in -3..3) {
-                val t = (lowX + k * width - source.x) / dx
-                if (t > 1e-5f && t < 1f - 1e-5f) crossings.add(t to true)
+        fun consider(points: List<PointF>) {
+            if (points.size != banks + 2) return
+            val length = points.zipWithNext().sumOf { (a, b) ->
+                hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
+            }.toFloat()
+            if (length < bestLength) { bestLength = length; best = points }
+        }
+        val xRails = listOf(lowX, highX)
+        val yRails = listOf(lowY, highY)
+        if (banks == 1) {
+            for (rail in xRails) {
+                val imageX = 2f * rail - destination.x
+                val dx = imageX - source.x
+                if (abs(dx) < 1e-6f) continue
+                val t = (rail - source.x) / dx
+                if (t <= 1e-5f || t >= 1f - 1e-5f) continue
+                val y = source.y + (destination.y - source.y) * 0f + (destination.y - source.y) * 0f
+                val imageY = destination.y
+                val hitY = foldCoordinate(source.y + (imageY - source.y) * t, lowY, highY)
+                consider(listOf(source, PointF(rail, hitY), destination))
             }
-            for (k in -3..3) {
-                val t = (lowY + k * height - source.y) / dy
-                if (t > 1e-5f && t < 1f - 1e-5f) crossings.add(t to false)
+            for (rail in yRails) {
+                val imageY = 2f * rail - destination.y
+                val dy = imageY - source.y
+                if (abs(dy) < 1e-6f) continue
+                val t = (rail - source.y) / dy
+                if (t <= 1e-5f || t >= 1f - 1e-5f) continue
+                val hitX = foldCoordinate(source.x + (destination.x - source.x) * 0f + (imageY - source.y) * 0f, lowX, highX)
+                val imageX = destination.x
+                val actualHitX = foldCoordinate(source.x + (imageX - source.x) * t, lowX, highX)
+                consider(listOf(source, PointF(actualHitX, rail), destination))
             }
-            crossings.sortBy { it.first }
-            val unique = ArrayList<Pair<Float, Boolean>>()
-            crossings.forEach { c -> if (unique.none { abs(it.first - c.first) < 1e-4f }) unique.add(c) }
-            if (unique.size != preferredBounces.coerceIn(0, maxBounces.coerceIn(0, 2))) continue
-            val route = arrayListOf(source)
-            unique.forEach { (t, _) -> route.add(PointF(foldCoordinate(source.x + dx * t, lowX, highX), foldCoordinate(source.y + dy * t, lowY, highY))) }
-            route.add(destination)
-            val length = route.zipWithNext().sumOf { (a, b) -> hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble()) }.toFloat()
-            if (length < bestLength) { bestLength = length; best = route }
+        } else {
+            for (xRail in xRails) for (yRail in yRails) {
+                val image = PointF(2f * xRail - destination.x, 2f * yRail - destination.y)
+                val dx = image.x - source.x; val dy = image.y - source.y
+                if (abs(dx) < 1e-6f || abs(dy) < 1e-6f) continue
+                val tx = (xRail - source.x) / dx
+                val ty = (yRail - source.y) / dy
+                if (tx <= 1e-5f || tx >= 1f - 1e-5f || ty <= 1e-5f || ty >= 1f - 1e-5f) continue
+                if (abs(tx - ty) < 1e-4f) continue
+                val xHit = PointF(xRail, foldCoordinate(source.y + dy * tx, lowY, highY))
+                val yHit = PointF(foldCoordinate(source.x + dx * ty, lowX, highX), yRail)
+                val route = if (tx < ty) listOf(source, xHit, yHit, destination)
+                    else listOf(source, yHit, xHit, destination)
+                consider(route)
+            }
         }
         return best ?: listOf(source, destination)
     }
