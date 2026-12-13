@@ -2,7 +2,7 @@ name: Build PoolGuide Debug APK
 
 on:
   push:
-    branches: [ main, master, part-1-config ]
+    branches: [ main, master, part-1-config, user-supplied-13-files ]
   workflow_dispatch:
 
 jobs:
