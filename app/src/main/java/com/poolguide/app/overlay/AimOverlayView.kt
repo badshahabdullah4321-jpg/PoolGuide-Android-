@@ -60,10 +60,36 @@ class AimOverlayView(context: Context) : View(context) {
         color = Color.argb(185, 15, 23, 42)
     }
 
+    private val overlayExpansionRatio = 0.008f
+
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 34f
         typeface = Typeface.DEFAULT_BOLD
+    }
+
+    private fun expandOverlayCorners(corners: List<PointF>): List<PointF> {
+        if (corners.size != 4) return corners
+
+        val centerX = corners.map { it.x }.average().toFloat()
+        val centerY = corners.map { it.y }.average().toFloat()
+        val minX = corners.minOf { it.x }
+        val maxX = corners.maxOf { it.x }
+        val minY = corners.minOf { it.y }
+        val maxY = corners.maxOf { it.y }
+        val diagonal = kotlin.math.hypot(maxX - minX, maxY - minY)
+        val expansion = diagonal * overlayExpansionRatio
+
+        return corners.map { point ->
+            val dx = point.x - centerX
+            val dy = point.y - centerY
+            val length = kotlin.math.hypot(dx, dy)
+            if (length <= 0.001f) PointF(point.x, point.y)
+            else PointF(
+                point.x + dx / length * expansion,
+                point.y + dy / length * expansion
+            )
+        }
     }
 
     fun updateState(newState: FrameOverlayState) {
@@ -84,11 +110,12 @@ class AimOverlayView(context: Context) : View(context) {
         if (s.tableState != TableState.CONFIRMED) return
 
         if (s.tableCorners.size == 4) {
+            val displayCorners = expandOverlayCorners(s.tableCorners)
             val path = Path().apply {
-                moveTo(s.tableCorners[0].x, s.tableCorners[0].y)
-                lineTo(s.tableCorners[1].x, s.tableCorners[1].y)
-                lineTo(s.tableCorners[2].x, s.tableCorners[2].y)
-                lineTo(s.tableCorners[3].x, s.tableCorners[3].y)
+                moveTo(displayCorners[0].x, displayCorners[0].y)
+                lineTo(displayCorners[1].x, displayCorners[1].y)
+                lineTo(displayCorners[2].x, displayCorners[2].y)
+                lineTo(displayCorners[3].x, displayCorners[3].y)
                 close()
             }
             canvas.drawPath(path, borderPaint)
