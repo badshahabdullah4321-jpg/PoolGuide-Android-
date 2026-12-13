@@ -54,6 +54,8 @@ class OpenCvTableVisionInstrumentedTest {
             assertNotNull("Table quadrilateral should be detected for felt RGB=${felt.contentToString()}", result)
             assertTrue("Four table corners required", result!!.corners.size == 4)
             assertTrue("Six pocket positions required", result.pockets.size == 6)
+            assertTrue("Six pocket confidence values required", result.pocketConfidence.size == 6)
+            assertTrue("Visible dark pocket mouths should produce usable evidence for all six pockets: ${result.pocketConfidence}", result.pocketConfidence.all { it >= 0.18f })
             // The dark-region centroid must move estimated pocket points inward,
             // not toward the black screen background outside the table.
             assertTrue("Top-left pocket should refine inward", result.pockets[0].x > result.corners[0].x && result.pockets[0].y > result.corners[0].y)
@@ -70,6 +72,28 @@ class OpenCvTableVisionInstrumentedTest {
         }
     }
 
+
+    @Test
+    fun doesNotTreatTableGeometryAloneAsConfirmedPocketEvidence() {
+        val width = 500
+        val height = 240
+        val pixels = ByteArray(width * height * 4)
+        fill(pixels, width, height, 0, 0, width - 1, height - 1, 24, 24, 27)
+        // Bright enough rails and felt, with no dark pocket mouths. The detector
+        // may still estimate six geometric pocket positions, but must not give
+        // them confidence that would permit shot planning.
+        fill(pixels, width, height, 42, 24, 457, 215, 135, 95, 55)
+        fill(pixels, width, height, 49, 31, 450, 208, 35, 130, 70)
+
+        val result = OpenCvTableVision().detect(pixels, width, height)
+        assertNotNull("Table quadrilateral should be detected without pocket holes", result)
+        assertTrue("Six geometric pocket estimates are returned", result!!.pockets.size == 6)
+        assertTrue("Six pocket evidence scores are returned", result.pocketConfidence.size == 6)
+        assertTrue(
+            "No dark pocket mouths means no pocket should pass the shot-planning confidence gate: ${result.pocketConfidence}",
+            result.pocketConfidence.all { it < 0.18f }
+        )
+    }
 
     @Test
     fun detectsTableFromDiscontinuousRailLinesWhenNoClosedContourExists() {
