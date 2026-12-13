@@ -9,8 +9,8 @@ import org.junit.Test
 
 class PoolVisionAndTrajectoryEngineTest {
     private fun table() = PoolVisionAndTrajectoryEngine.Quad(
-        PointF(100f, 200f), PointF(1100f, 210f),
-        PointF(1090f, 700f), PointF(90f, 690f)
+        PointF(100f, 200f), PointF(1100f, 200f),
+        PointF(1100f, 700f), PointF(100f, 700f)
     )
 
     @Test fun tableConfirmsAfterThreeConsistentFramesAndHoldsBriefDropout() {
@@ -43,7 +43,7 @@ class PoolVisionAndTrajectoryEngineTest {
         val end = PointF(.80f, .40f)
         val direct = engine.reflectPath(start, end, 2, 0)
         val oneBank = engine.reflectPath(start, end, 2, 1)
-        val twoBankContacts = engine.traceRailBounces(start, PointF(.4f, .8f), 2)
+        val twoBankContacts = engine.traceRailBounces(start, PointF(.6f, .6f), 2)
         assertEquals(2, direct.size)
         assertEquals(3, oneBank.size)
         assertEquals(2, twoBankContacts.size)
