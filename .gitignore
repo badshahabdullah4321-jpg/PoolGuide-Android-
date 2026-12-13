@@ -1,0 +1,15 @@
+# Local Android/Gradle state
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+
+# Private signing material — never commit these files
+*.jks
+*.keystore
+*.p12
+*.pfx
+release-keystore.*
+*.base64
