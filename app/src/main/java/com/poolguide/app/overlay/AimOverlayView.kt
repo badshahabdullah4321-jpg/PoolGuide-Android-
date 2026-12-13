@@ -3,70 +3,63 @@ package com.poolguide.app.overlay
 import android.content.Context
 import android.graphics.*
 import android.view.View
-import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.FrameOverlayState
 import com.poolguide.app.model.TableState
-import kotlin.math.hypot
 
 /**
- * Transparent non-touchable overlay.
+ * Transparent non-touchable overlay focused on clean aim guidance.
  *
- * Keeps detected corners, homography, and pocket anchors untouched while
- * tuning the displayed boundary so it aligns closely with the cushion rails.
+ * Keeps detected table/ball/pocket/guidance state untouched while removing
+ * heavy table/pocket/ball circles for a clean, playable view.
  */
 class AimOverlayView(context: Context) : View(context) {
 
     @Volatile
     private var state = FrameOverlayState()
 
-    // Use the detected table coordinates directly; do not artificially expand or shift the frame.
-    private val overlayExpansionRatio = 0f
-
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        color = Color.argb(170, 56, 189, 248)
-    }
-
-    private val pocketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 4f
-        color = Color.argb(210, 250, 204, 21)
-    }
-
     private val cueLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 5f
-        color = Color.argb(235, 255, 255, 255)
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(240, 255, 255, 255)
+    }
+
+    private val impactRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        color = Color.argb(240, 255, 255, 255)
     }
 
     private val targetPotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 6f
+        strokeWidth = 5.5f
+        strokeCap = Paint.Cap.ROUND
         color = Color.argb(245, 34, 197, 94)
     }
 
     private val targetMissPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 5f
-        color = Color.argb(220, 249, 115, 22)
+        strokeWidth = 4.5f
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(225, 249, 115, 22)
     }
 
     private val deflectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3.5f
-        pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
-        color = Color.argb(190, 148, 163, 184)
+        strokeCap = Paint.Cap.ROUND
+        pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
+        color = Color.argb(195, 226, 232, 240)
     }
 
     private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(185, 15, 23, 42)
+        color = Color.argb(180, 15, 23, 42)
     }
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 34f
+        textSize = 28f
         typeface = Typeface.DEFAULT_BOLD
     }
 
@@ -75,103 +68,37 @@ class AimOverlayView(context: Context) : View(context) {
         postInvalidate()
     }
 
-    private fun expandOverlayCorners(corners: List<PointF>): List<PointF> {
-        if (corners.size != 4) return corners
-
-        val centerX = corners.sumOf { it.x.toDouble() }.toFloat() / 4f
-        val centerY = corners.sumOf { it.y.toDouble() }.toFloat() / 4f
-
-        val minX = corners.minOf { it.x }
-        val maxX = corners.maxOf { it.x }
-        val minY = corners.minOf { it.y }
-        val maxY = corners.maxOf { it.y }
-
-        val diagonal = hypot(maxX - minX, maxY - minY)
-        val outwardDistance = diagonal * overlayExpansionRatio
-
-        return corners.map { corner ->
-            val dx = corner.x - centerX
-            val dy = corner.y - centerY
-            val distance = hypot(dx, dy)
-
-            if (distance < 0.001f) {
-                PointF(corner.x, corner.y)
-            } else {
-                val scale = outwardDistance / distance
-                PointF(corner.x + dx * scale, corner.y + dy * scale)
-            }
-        }
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
         val s = state
 
         val badgeText = s.statusText
-        val textW = textPaint.measureText(badgeText)
+        if (badgeText.isNotBlank()) {
+            val textW = textPaint.measureText(badgeText)
+            val left = 140f
+            val top = 20f
+            val right = left + textW + 28f
+            val bottom = top + 46f
 
-        canvas.drawRoundRect(
-            28f, 44f,
-            64f + textW, 104f,
-            16f, 16f,
-            badgeBgPaint
-        )
+            canvas.drawRoundRect(
+                left, top,
+                right, bottom,
+                14f, 14f,
+                badgeBgPaint
+            )
 
-        textPaint.color =
-            if (s.tableState == TableState.CONFIRMED) {
-                Color.rgb(74, 222, 128)
-            } else {
-                Color.rgb(251, 191, 36)
-            }
+            textPaint.color =
+                if (s.tableState == TableState.CONFIRMED) {
+                    Color.rgb(74, 222, 128)
+                } else {
+                    Color.rgb(251, 191, 36)
+                }
 
-        canvas.drawText(badgeText, 46f, 84f, textPaint)
+            canvas.drawText(badgeText, left + 14f, top + 32f, textPaint)
+        }
 
         if (s.tableState != TableState.CONFIRMED) return
-
-        if (s.tableCorners.size == 4) {
-            val displayCorners = expandOverlayCorners(s.tableCorners)
-
-            val path = Path().apply {
-                moveTo(displayCorners[0].x, displayCorners[0].y)
-                lineTo(displayCorners[1].x, displayCorners[1].y)
-                lineTo(displayCorners[2].x, displayCorners[2].y)
-                lineTo(displayCorners[3].x, displayCorners[3].y)
-                close()
-            }
-
-            canvas.drawPath(path, borderPaint)
-        }
-
-        for (p in s.pockets) {
-            if (p.confidence > 0.35f) {
-                canvas.drawCircle(
-                    p.screenPos.x,
-                    p.screenPos.y,
-                    18f,
-                    pocketPaint
-                )
-            }
-        }
-
-        for (b in s.balls) {
-            val ringColor = when (b.kind) {
-                BallKind.CUE_WHITE -> Color.CYAN
-                BallKind.SOLID -> Color.YELLOW
-                BallKind.STRIPED -> Color.MAGENTA
-            }
-
-            pocketPaint.color = ringColor
-
-            canvas.drawCircle(
-                b.screenPos.x,
-                b.screenPos.y,
-                b.screenRadius,
-                pocketPaint
-            )
-        }
-
-        pocketPaint.color = Color.argb(210, 250, 204, 21)
 
         val g = s.guidance ?: return
 
@@ -186,8 +113,8 @@ class AimOverlayView(context: Context) : View(context) {
         canvas.drawCircle(
             g.impactPointScreen.x,
             g.impactPointScreen.y,
-            16f,
-            cueLinePaint
+            15f,
+            impactRingPaint
         )
 
         g.cueDeflectEndScreen?.let { endPt ->
