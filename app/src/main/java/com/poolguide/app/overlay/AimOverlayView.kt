@@ -7,19 +7,21 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.view.View
 import com.poolguide.app.model.FrameOverlayState
 
 class AimOverlayView(context: Context) : View(context) {
     @Volatile private var frameState = FrameOverlayState()
-    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.2f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
-    private val thinPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.2f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
-    private val redPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(239,68,68) }
-    private val bluePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(37,99,235) }
-    private val yellowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(234,179,8) }
-    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(205,18,18,22); style = Paint.Style.FILL }
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 25f; typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL) }
-    private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2.5f }
+    private val white = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.7f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE }
+    private val whiteThin = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.9f; strokeCap = Paint.Cap.ROUND; color = Color.WHITE; alpha = 220 }
+    private val red = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.8f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(245, 70, 70) }
+    private val blue = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(70, 155, 255) }
+    private val orange = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; strokeCap = Paint.Cap.ROUND; color = Color.rgb(255, 174, 55) }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(218, 16, 18, 22); style = Paint.Style.FILL }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 17f; typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private val circlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2.3f }
+    private val impactFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(38, 255, 255, 255); style = Paint.Style.FILL }
 
     fun render(state: FrameOverlayState) { frameState = state; postInvalidateOnAnimation() }
 
@@ -27,21 +29,26 @@ class AimOverlayView(context: Context) : View(context) {
         super.onDraw(canvas)
         val g = frameState.guidance
         if (g != null) {
-            drawPolyline(canvas, g.cueLineScreen, linePaint)
-            drawPolyline(canvas, g.cueBounceScreen, thinPaint)
-            drawPolyline(canvas, g.targetPathScreen, redPaint)
-            drawPolyline(canvas, g.altTargetPathScreen, if (g.pocketLikely) bluePaint else yellowPaint)
+            drawPolyline(canvas, g.targetPathScreen, red)
+            drawPolyline(canvas, g.altTargetPathScreen, blue)
+            drawPolyline(canvas, g.orangeTargetPathScreen, orange)
+            drawPolyline(canvas, g.cueLineScreen, white)
+            drawPolyline(canvas, g.cueBounceScreen, whiteThin)
+            drawPolyline(canvas, g.deflectionLineScreen, whiteThin)
+            canvas.drawCircle(g.impactPointScreen.x, g.impactPointScreen.y, 13f, impactFill)
             canvas.drawCircle(g.impactPointScreen.x, g.impactPointScreen.y, 13f, circlePaint)
             canvas.drawCircle(g.targetCenterScreen.x, g.targetCenterScreen.y, 16f, circlePaint)
         }
+
+        // Compact fixed-position pill; no table frame, pocket markers or ball rings.
         val left = 24f
-        val top = height * 0.52f
+        val top = height * .52f
         val text = "Aim guide active"
-        val padX = 18f
-        val padY = 12f
+        val padX = 12f
+        val padY = 7f
         val w = textPaint.measureText(text) + padX * 2
         val h = textPaint.textSize + padY * 2
-        canvas.drawRoundRect(RectF(left, top, left + w, top + h), 18f, 18f, badgePaint)
+        canvas.drawRoundRect(RectF(left, top, left + w, top + h), h * .5f, h * .5f, badgePaint)
         canvas.drawText(text, left + padX, top + padY + textPaint.textSize * .78f, textPaint)
     }
 

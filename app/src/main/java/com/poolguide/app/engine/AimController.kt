@@ -1,6 +1,7 @@
 package com.poolguide.app.engine
 
 import android.graphics.PointF
+import android.os.SystemClock
 import com.poolguide.app.model.AimGuidance
 import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.FrameOverlayState
@@ -12,93 +13,120 @@ class AimController(
     private val detector: FrameDetector = FrameDetector(),
     private val geometry: PoolVisionAndTrajectoryEngine = PoolVisionAndTrajectoryEngine()
 ) {
-    fun process(bitmap: android.graphics.Bitmap): FrameOverlayState {
-        val detection = detector.detect(bitmap)
-        val quad = geometry.updateCorners(detection.quad)
-            ?: return FrameOverlayState(statusText = "Finding stable table…")
-        val cue = detection.balls.filter { it.kind == BallKind.CUE }
-            .maxByOrNull { it.confidence }
-            ?: return FrameOverlayState(TableState.CONFIRMED, "Cue ball not found")
+    private var lastGuidance: FrameOverlayState? = null
+    private var lastGuidanceAtMs = 0L
 
+    fun process(bitmap: android.graphics.Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): FrameOverlayState {
+        val detection = detector.detect(bitmap, nowMs)
+        val quad = geometry.updateCorners(detection.quad, nowMs)
+            ?: return holdLast(nowMs, "Finding table…")
+        val cue = detection.balls.filter { it.kind == BallKind.CUE }.maxByOrNull { it.confidence }
+            ?: return holdLast(nowMs, "Locking cue ball…")
         val cueN = detector.screenToNormalizedTable(cue.center, quad)
-            ?: return FrameOverlayState(TableState.CONFIRMED, "Calibrating table")
-        val candidates = detection.balls.filter { it.kind != BallKind.CUE }
-        if (candidates.isEmpty()) {
-            return FrameOverlayState(TableState.CONFIRMED, "Waiting for target balls")
-        }
+            ?: return holdLast(nowMs, "Stabilizing cue lock…")
+        val candidates = detection.balls.filter { it.kind != BallKind.CUE && it.confidence >= .18f }
+        if (candidates.isEmpty()) return holdLast(nowMs, "Waiting for target balls")
 
-        data class Shot(val ball: com.poolguide.app.model.DetectedBall, val center: PointF,
-                        val pocket: PointF, val ghost: PointF, val score: Float, val cutAngle: Float)
+        data class Shot(
+            val ball: com.poolguide.app.model.DetectedBall,
+            val center: PointF,
+            val pocket: PointF,
+            val ghost: PointF,
+            val score: Float,
+            val cutAngle: Float
+        )
 
-        val shots = candidates.mapNotNull { ball ->
-            val target = detector.screenToNormalizedTable(ball.center, quad) ?: return@mapNotNull null
-            geometry.pockets.mapNotNull { pocket ->
-                val pocketDx = pocket.x - target.x
-                val pocketDy = pocket.y - target.y
-                val pocketDistance = hypot(pocketDx, pocketDy).coerceAtLeast(.001f)
-                val px = pocketDx / pocketDistance
-                val py = pocketDy / pocketDistance
-                // Ghost-ball contact point: cue center should arrive one ball diameter behind target.
-                val ghost = PointF(target.x - px * .038f, target.y - py * .038f)
-                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) return@mapNotNull null
-                val cueDx = ghost.x - cueN.x
-                val cueDy = ghost.y - cueN.y
+        val ballDiameterN = ((cue.radius * 2f) / ((distance(quad.tl, quad.tr) + distance(quad.bl, quad.br)) * .5f))
+            .coerceIn(.022f, .060f)
+        val shots = ArrayList<Shot>()
+        for (ball in candidates) {
+            val target = detector.screenToNormalizedTable(ball.center, quad) ?: continue
+            for (pocket in geometry.pockets) {
+                val px0 = pocket.x - target.x; val py0 = pocket.y - target.y
+                val pocketDistance = hypot(px0, py0).coerceAtLeast(.001f)
+                val px = px0 / pocketDistance; val py = py0 / pocketDistance
+                val ghost = PointF(target.x - px * ballDiameterN, target.y - py * ballDiameterN)
+                if (ghost.x !in .02f.. .98f || ghost.y !in .03f.. .97f) continue
+                val cueDx = ghost.x - cueN.x; val cueDy = ghost.y - cueN.y
                 val cueDistance = hypot(cueDx, cueDy).coerceAtLeast(.001f)
-                val dot = ((cueDx / cueDistance) * px + (cueDy / cueDistance) * py)
-                    .coerceIn(-1f, 1f)
-                val cutAngle = acos(dot)
-                val score = cueDistance + cutAngle * .22f + pocketDistance * .10f
-                Shot(ball, target, pocket, ghost, score, cutAngle)
+                val ux = cueDx / cueDistance; val uy = cueDy / cueDistance
+                val cutAngle = acos((ux * px + uy * py).coerceIn(-1f, 1f))
+                if (cutAngle > Math.toRadians(75.0).toFloat()) continue
+                if (isBlocked(cueN, ghost, candidates.filter { it !== ball }, quad, ballDiameterN * .82f)) continue
+                if (isBlocked(target, pocket, candidates.filter { it !== ball }, quad, ballDiameterN * .70f)) continue
+                // Lower is better: prefer clear, thinner-cut, shorter routes with fewer banks.
+                val score = cueDistance + cutAngle * .24f + pocketDistance * .11f
+                shots.add(Shot(ball, target, pocket, ghost, score, cutAngle))
             }
-        }.flatten()
-
-        val best = shots.minByOrNull { it.score }
-            ?: return FrameOverlayState(TableState.CONFIRMED, "No clear pocket path")
-        val alternatePocket = geometry.pockets
-            .filter { it != best.pocket }
-            .minByOrNull { pocket ->
-                val dx = pocket.x - best.center.x
-                val dy = pocket.y - best.center.y
-                hypot(dx, dy)
-            } ?: best.pocket
-
-        val cueDx = best.ghost.x - cueN.x
-        val cueDy = best.ghost.y - cueN.y
+        }
+        val best = shots.minByOrNull { it.score } ?: return holdLast(nowMs, "No clear shot")
+        val cueDx = best.ghost.x - cueN.x; val cueDy = best.ghost.y - cueN.y
         val cueLength = hypot(cueDx, cueDy).coerceAtLeast(.001f)
         val cueDirection = PointF(cueDx / cueLength, cueDy / cueLength)
-        val objectDx = best.pocket.x - best.center.x
-        val objectDy = best.pocket.y - best.center.y
+        val objectDx = best.pocket.x - best.center.x; val objectDy = best.pocket.y - best.center.y
         val objectLength = hypot(objectDx, objectDy).coerceAtLeast(.001f)
         val objectDirection = PointF(objectDx / objectLength, objectDy / objectLength)
-        // Equal-mass collision approximation: retain the cue ball's tangential component.
-        val normalComponent = cueDirection.x * objectDirection.x + cueDirection.y * objectDirection.y
-        val deflectionX = cueDirection.x - normalComponent * objectDirection.x
-        val deflectionY = cueDirection.y - normalComponent * objectDirection.y
-        val deflectionLength = hypot(deflectionX, deflectionY)
-        val cueContinuation = if (deflectionLength > .06f) {
-            geometry.traceRailBounces(
-                best.ghost,
-                PointF(deflectionX / deflectionLength, deflectionY / deflectionLength),
-                2
-            )
-        } else emptyList()
-        val cueBounceNormalized = listOf(cueN, best.ghost) + cueContinuation
 
-        val primaryTargetPath = geometry.reflectPath(best.center, best.pocket, 2, 0)
-        val alternateTargetPath = geometry.reflectPath(best.center, alternatePocket, 2, 1)
-        fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
-
+        // Equal-mass collision: target follows the line of centres; cue retains a
+        // tangential component. Display this as a short white deflection guide.
+        val normal = cueDirection.x * objectDirection.x + cueDirection.y * objectDirection.y
+        val tangentX = cueDirection.x - normal * objectDirection.x
+        val tangentY = cueDirection.y - normal * objectDirection.y
+        val tangentLength = hypot(tangentX, tangentY)
         val impactScreen = geometry.tableToScreen(best.ghost, quad)
+        val deflection = if (tangentLength > .08f) {
+            val end = PointF(best.ghost.x + tangentX / tangentLength * .115f, best.ghost.y + tangentY / tangentLength * .115f)
+            listOf(impactScreen, geometry.tableToScreen(end, quad))
+        } else emptyList()
+
+        fun toScreen(points: List<PointF>) = points.map { geometry.tableToScreen(it, quad) }
+        val primary = geometry.reflectPath(best.center, best.pocket, 2, 0)
+        val oneBank = geometry.reflectPath(best.center, best.pocket, 2, 1)
+        val twoBank = geometry.reflectPath(best.center, best.pocket, 2, 2)
+        val cuePath = listOf(cueN, best.ghost) + if (tangentLength > .08f) geometry.traceRailBounces(
+            best.ghost, PointF(tangentX / tangentLength, tangentY / tangentLength), 2
+        ) else emptyList()
         val guidance = AimGuidance(
             cueStartScreen = cue.center,
             targetCenterScreen = best.ball.center,
             impactPointScreen = impactScreen,
             cueLineScreen = listOf(cue.center, impactScreen),
-            cueBounceScreen = toScreen(cueBounceNormalized),
-            targetPathScreen = toScreen(primaryTargetPath),
-            altTargetPathScreen = toScreen(alternateTargetPath),
+            cueBounceScreen = toScreen(cuePath),
+            targetPathScreen = toScreen(primary),
+            altTargetPathScreen = toScreen(oneBank),
+            orangeTargetPathScreen = toScreen(twoBank),
+            deflectionLineScreen = deflection,
             pocketLikely = best.cutAngle < .42f
         )
-        return FrameOverlayState(TableState.CONFIRMED, "Aim guide active", guidance, best.ball.center)
+        return FrameOverlayState(TableState.CONFIRMED, "Aim guide active", guidance, best.ball.center).also {
+            lastGuidance = it
+            lastGuidanceAtMs = nowMs
+        }
     }
+
+    private fun isBlocked(
+        a: PointF, b: PointF,
+        balls: List<com.poolguide.app.model.DetectedBall>,
+        quad: PoolVisionAndTrajectoryEngine.Quad,
+        clearance: Float
+    ): Boolean {
+        val ax = a.x; val ay = a.y; val dx = b.x - ax; val dy = b.y - ay
+        val length2 = dx * dx + dy * dy
+        if (length2 < 1e-6f) return false
+        return balls.any { ball ->
+            val n = detector.screenToNormalizedTable(ball.center, quad) ?: return@any false
+            val t = (((n.x - ax) * dx + (n.y - ay) * dy) / length2).coerceIn(0f, 1f)
+            val px = ax + t * dx; val py = ay + t * dy
+            hypot(n.x - px, n.y - py) < clearance
+        }
+    }
+
+    private fun holdLast(nowMs: Long, status: String): FrameOverlayState {
+        val last = lastGuidance
+        return if (last != null && nowMs - lastGuidanceAtMs <= 550L) {
+            last.copy(statusText = "Aim guide active")
+        } else FrameOverlayState(TableState.SEARCHING, status)
+    }
+
+    private fun distance(a: PointF, b: PointF) = hypot(a.x - b.x, a.y - b.y)
 }

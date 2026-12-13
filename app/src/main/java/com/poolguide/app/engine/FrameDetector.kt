@@ -3,6 +3,7 @@ package com.poolguide.app.engine
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.PointF
+import android.os.SystemClock
 import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.DetectedBall
 import kotlin.math.abs
@@ -10,59 +11,55 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
+/**
+ * Frame-local ball proposals with temporal cue-ball identity lock.
+ *
+ * The detector deliberately separates white-core proposals from general coloured
+ * components: a striped ball must not steal the cue identity simply because its
+ * white band is bright. Partial proposals are retained only for a short grace
+ * interval and are always marked with decayed confidence.
+ */
 class FrameDetector {
     data class Detection(val quad: PoolVisionAndTrajectoryEngine.Quad?, val balls: List<DetectedBall>)
     private data class Sample(val x: Int, val y: Int, val color: Int)
 
     private var previousBalls: List<DetectedBall> = emptyList()
+    private var previousAtMs: Long = 0L
+    private var previousCue: DetectedBall? = null
+    private var previousCueAtMs: Long = 0L
 
-    fun detect(bitmap: Bitmap): Detection {
+    fun detect(bitmap: Bitmap, nowMs: Long = SystemClock.elapsedRealtime()): Detection {
         val width = bitmap.width
         val height = bitmap.height
-        val stride = max(3, min(width, height) / 120)
-        var minX = width
-        var minY = height
-        var maxX = 0
-        var maxY = 0
+        if (width < 160 || height < 90) return holdPrevious(null, nowMs)
+
+        // Work at a stable sampling scale; all candidate centres remain in screen pixels.
+        val stride = max(2, min(width, height) / 360)
         val feltPoints = ArrayList<PointF>()
         val sampled = ArrayList<Sample>()
-
         var y = 0
         while (y < height) {
             var x = 0
             while (x < width) {
                 val color = bitmap.getPixel(x, y)
-                if (isFelt(color)) {
-                    minX = min(minX, x)
-                    minY = min(minY, y)
-                    maxX = max(maxX, x)
-                    maxY = max(maxY, y)
-                    feltPoints.add(PointF(x.toFloat(), y.toFloat()))
-                }
+                if (isFelt(color)) feltPoints.add(PointF(x.toFloat(), y.toFloat()))
                 sampled.add(Sample(x, y, color))
                 x += stride
             }
             y += stride
         }
 
-        if (feltPoints.size < 80 || maxX - minX < width * .25f || maxY - minY < height * .18f) {
-            previousBalls = emptyList()
-            return Detection(null, emptyList())
-        }
+        val quad = fitFeltQuad(feltPoints, width, height)
+        if (quad == null) return holdPrevious(null, nowMs)
 
-        // Diagonal extrema approximate the four felt corners for rotated/perspective tables.
-        val tl = feltPoints.minByOrNull { it.x + it.y } ?: PointF(minX.toFloat(), minY.toFloat())
-        val tr = feltPoints.maxByOrNull { it.x - it.y } ?: PointF(maxX.toFloat(), minY.toFloat())
-        val br = feltPoints.maxByOrNull { it.x + it.y } ?: PointF(maxX.toFloat(), maxY.toFloat())
-        val bl = feltPoints.minByOrNull { it.x - it.y } ?: PointF(minX.toFloat(), maxY.toFloat())
-        val quad = PoolVisionAndTrajectoryEngine.Quad(tl, tr, br, bl)
-
+        val tableWidth = (distance(quad.tl, quad.tr) + distance(quad.bl, quad.br)) * .5f
+        val expectedRadius = (tableWidth * .0125f).coerceIn(7f, 26f)
         val gridWidth = (width + stride - 1) / stride
         val gridHeight = (height + stride - 1) / stride
         val active = BooleanArray(gridWidth * gridHeight)
         val colors = IntArray(gridWidth * gridHeight)
         for (sample in sampled) {
-            if (sample.x < minX || sample.x > maxX || sample.y < minY || sample.y > maxY) continue
+            if (!insideQuad(PointF(sample.x.toFloat(), sample.y.toFloat()), quad)) continue
             if (isBallPixel(sample.color)) {
                 val gx = sample.x / stride
                 val gy = sample.y / stride
@@ -73,18 +70,31 @@ class FrameDetector {
         }
 
         val visited = BooleanArray(active.size)
-        val components = ArrayList<List<Int>>()
+        val queue = IntArray(active.size)
+        val proposals = ArrayList<DetectedBall>()
         for (index in active.indices) {
             if (!active[index] || visited[index]) continue
-            val queue = IntArray(active.size)
             var head = 0
             var tail = 0
             queue[tail++] = index
             visited[index] = true
-            val component = ArrayList<Int>()
+            var minX = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            var count = 0
+            var white = 0
+            var saturated = 0
             while (head < tail) {
                 val current = queue[head++]
-                component.add(current)
+                val px = (current % gridWidth) * stride
+                val py = (current / gridWidth) * stride
+                minX = min(minX, px.toFloat()); maxX = max(maxX, px.toFloat())
+                minY = min(minY, py.toFloat()); maxY = max(maxY, py.toFloat())
+                val c = colors[current]
+                count++
+                if (isWhite(c)) white++
+                if (saturation(c) > .34f) saturated++
                 val gx = current % gridWidth
                 val gy = current / gridWidth
                 for (oy in -1..1) for (ox in -1..1) {
@@ -99,66 +109,143 @@ class FrameDetector {
                     }
                 }
             }
-            if (component.size in 3..180) components.add(component)
-        }
-
-        val candidates = components.mapNotNull { component ->
-            val xs = component.map { (it % gridWidth) * stride }
-            val ys = component.map { (it / gridWidth) * stride }
-            val left = xs.minOrNull() ?: return@mapNotNull null
-            val right = xs.maxOrNull() ?: return@mapNotNull null
-            val top = ys.minOrNull() ?: return@mapNotNull null
-            val bottom = ys.maxOrNull() ?: return@mapNotNull null
-            val boxW = (right - left + stride).toFloat()
-            val boxH = (bottom - top + stride).toFloat()
-            val ratio = boxW / boxH
+            if (count < 3 || count > 260) continue
+            val boxW = max(stride.toFloat(), maxX - minX + stride)
+            val boxH = max(stride.toFloat(), maxY - minY + stride)
+            val aspect = boxW / boxH
             val diameter = (boxW + boxH) * .5f
-            // Reject elongated rails, cue-stick fragments, HUD bars and tiny noise.
-            if (ratio !in .68f..1.46f || diameter !in 9f..52f) return@mapNotNull null
-            val cx = (left + right) * .5f
-            val cy = (top + bottom) * .5f
-            val normalized = screenToNormalizedTable(PointF(cx, cy), quad) ?: return@mapNotNull null
-            if (normalized.x !in .025f.. .975f || normalized.y !in .035f.. .965f) return@mapNotNull null
-
-            val componentColors = component.map { colors[it] }
-            val whiteRatio = componentColors.count { isWhite(it) }.toFloat() / componentColors.size
-            val saturatedRatio = componentColors.count { saturation(it) > .34f }.toFloat() / componentColors.size
+            // Permit moderately clipped circles; reject cue shafts and HUD strips.
+            if (aspect !in .58f..1.72f || diameter !in expectedRadius * 1.10f..expectedRadius * 3.35f) continue
+            val center = PointF((minX + maxX) * .5f, (minY + maxY) * .5f)
+            if (!insideQuad(center, quad)) continue
+            val whiteRatio = white.toFloat() / count
+            val saturatedRatio = saturated.toFloat() / count
+            val fill = (count.toFloat() / ((boxW / stride) * (boxH / stride)).coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val roundness = 1f - abs(1f - aspect).coerceAtMost(1f)
             val kind = when {
-                whiteRatio >= .68f && saturatedRatio < .14f -> BallKind.CUE
-                whiteRatio >= .16f && saturatedRatio >= .12f -> BallKind.STRIPED
+                whiteRatio >= .42f && saturatedRatio < .24f -> BallKind.CUE
+                whiteRatio >= .14f && saturatedRatio >= .10f -> BallKind.STRIPED
                 else -> BallKind.SOLID
             }
-            val fill = (component.size.toFloat() / ((boxW / stride) * (boxH / stride)).coerceAtLeast(1f))
-                .coerceIn(.18f, 1f)
-            DetectedBall(PointF(cx, cy), (diameter * .5f).coerceIn(5f, 22f), kind, fill)
-        }.sortedByDescending { it.confidence }.take(16)
-
-        val smoothed = candidates.map { current ->
-            val prior = previousBalls.minByOrNull { old ->
-                if (old.kind != current.kind) Float.MAX_VALUE
-                else hypot(old.center.x - current.center.x, old.center.y - current.center.y)
+            var confidence = (.30f * fill + .28f * roundness + .42f * if (kind == BallKind.CUE) whiteRatio else saturatedRatio)
+                .coerceIn(.12f, .98f)
+            if (kind == BallKind.CUE) {
+                val prior = previousCue
+                if (prior != null && nowMs - previousCueAtMs <= 600L) {
+                    val d = distance(prior.center, center)
+                    if (d <= expectedRadius * 3.0f) confidence = (confidence + .28f * (1f - d / (expectedRadius * 3f))).coerceAtMost(.99f)
+                }
+                // A white core is required; a white stripe on a saturated ball is not enough.
+                if (whiteRatio < .42f || saturatedRatio >= .24f) confidence *= .45f
             }
-            if (prior != null && prior.kind == current.kind &&
-                hypot(prior.center.x - current.center.x, prior.center.y - current.center.y) < current.radius * 2.2f
-            ) {
-                val blended = PointF(
-                    prior.center.x * .35f + current.center.x * .65f,
-                    prior.center.y * .35f + current.center.y * .65f
-                )
-                val table = screenToNormalizedTable(blended, quad)
-                if (table != null && table.x in .02f.. .98f && table.y in .03f.. .97f)
-                    current.copy(center = blended)
-                else current
-            } else current
+            proposals.add(DetectedBall(center, (diameter * .5f).coerceIn(expectedRadius * .55f, expectedRadius * 1.8f), kind, confidence))
         }
-        previousBalls = smoothed
-        return Detection(quad, smoothed)
+
+        // If a white component was merged with a cue/UI line, preserve a nearby prior
+        // cue candidate rather than switching identity to a striped ball.
+        val cueProposals = proposals.filter { it.kind == BallKind.CUE && it.confidence >= .30f }
+        val lockedCue = chooseCue(cueProposals, expectedRadius, nowMs)
+        val nonCue = proposals.filter { it.kind != BallKind.CUE }
+        val current = (nonCue + listOfNotNull(lockedCue)).sortedByDescending { it.confidence }.take(16)
+        return smoothAndHold(quad, current, nowMs)
+    }
+
+    private fun chooseCue(candidates: List<DetectedBall>, radius: Float, nowMs: Long): DetectedBall? {
+        val prior = previousCue
+        val best = candidates.maxByOrNull { candidate ->
+            var score = candidate.confidence
+            if (prior != null && nowMs - previousCueAtMs <= 600L) {
+                val d = distance(prior.center, candidate.center)
+                score += if (d <= radius * 3.0f) .35f * (1f - d / (radius * 3f)) else -.25f
+            }
+            score
+        }
+        if (best != null && (prior == null || nowMs - previousCueAtMs > 600L ||
+                distance(prior.center, best.center) <= radius * 3.2f || best.confidence > .86f)) {
+            previousCue = best
+            previousCueAtMs = nowMs
+            return best
+        }
+        if (prior != null && nowMs - previousCueAtMs <= 550L) {
+            val age = nowMs - previousCueAtMs
+            return prior.copy(confidence = (prior.confidence * (1f - age / 1100f)).coerceAtLeast(.20f))
+        }
+        return best
+    }
+
+    private fun smoothAndHold(
+        quad: PoolVisionAndTrajectoryEngine.Quad,
+        current: List<DetectedBall>,
+        nowMs: Long
+    ): Detection {
+        if (current.isEmpty()) return holdPrevious(quad, nowMs)
+        val used = HashSet<Int>()
+        val smoothed = ArrayList<DetectedBall>()
+        for (ball in current) {
+            val matchIndex = previousBalls.indices
+                .filter { it !in used && previousBalls[it].kind == ball.kind }
+                .minByOrNull { distance(previousBalls[it].center, ball.center) }
+            if (matchIndex != null) {
+                val prior = previousBalls[matchIndex]
+                val maxJump = max(ball.radius * 3.2f, 18f)
+                if (distance(prior.center, ball.center) <= maxJump) {
+                    used.add(matchIndex)
+                    val alpha = if (ball.kind == BallKind.CUE) .28f else .42f
+                    smoothed.add(ball.copy(center = PointF(
+                        prior.center.x + (ball.center.x - prior.center.x) * alpha,
+                        prior.center.y + (ball.center.y - prior.center.y) * alpha
+                    )))
+                } else smoothed.add(ball)
+            } else smoothed.add(ball)
+        }
+        if (nowMs - previousAtMs <= 550L) {
+            previousBalls.indices.filter { it !in used }.forEach { i ->
+                val old = previousBalls[i]
+                if (old.kind == BallKind.CUE && nowMs - previousCueAtMs <= 550L) return@forEach
+                smoothed.add(old.copy(confidence = old.confidence * .78f))
+            }
+        }
+        previousBalls = smoothed.sortedByDescending { it.confidence }.take(16)
+        previousAtMs = nowMs
+        return Detection(quad, previousBalls)
+    }
+
+    private fun holdPrevious(quad: PoolVisionAndTrajectoryEngine.Quad?, nowMs: Long): Detection {
+        val held = if (nowMs - previousAtMs <= 550L) previousBalls.map {
+            it.copy(confidence = (it.confidence * .82f).coerceAtLeast(.15f))
+        } else emptyList()
+        if (held.isEmpty() && nowMs - previousCueAtMs > 550L) previousCue = null
+        return Detection(quad, held)
+    }
+
+    private fun fitFeltQuad(points: List<PointF>, width: Int, height: Int): PoolVisionAndTrajectoryEngine.Quad? {
+        if (points.size < 100) return null
+        fun percentile(key: (PointF) -> Float, p: Float): PointF {
+            val sorted = points.sortedBy(key)
+            return sorted[(sorted.lastIndex * p).toInt().coerceIn(0, sorted.lastIndex)]
+        }
+        // Quantiles suppress isolated green HUD pixels and single-frame sparkle noise.
+        val tl = percentile({ it.x + it.y }, .012f)
+        val tr = percentile({ it.x - it.y }, .988f)
+        val br = percentile({ it.x + it.y }, .988f)
+        val bl = percentile({ it.x - it.y }, .012f)
+        val q = PoolVisionAndTrajectoryEngine.Quad(tl, tr, br, bl)
+        val top = distance(tl, tr)
+        val bottom = distance(bl, br)
+        val left = distance(tl, bl)
+        val right = distance(tr, br)
+        val ratio = ((top + bottom) * .5f) / ((left + right) * .5f).coerceAtLeast(1f)
+        val area = abs((tl.x * tr.y + tr.x * br.y + br.x * bl.y + bl.x * tl.y) -
+            (tl.y * tr.x + tr.y * br.x + br.y * bl.x + bl.y * tl.x)) * .5f
+        if (ratio !in 1.30f..2.65f || area < width * height * .12f || area > width * height * .92f) return null
+        if (listOf(tl, tr, br, bl).any { it.x !in 0f..width.toFloat() || it.y !in 0f..height.toFloat() }) return null
+        return q
     }
 
     fun screenToNormalizedTable(screen: PointF, q: PoolVisionAndTrajectoryEngine.Quad): PointF? {
         var u = .5f
         var v = .5f
-        repeat(14) {
+        repeat(12) {
             val p = bilinear(u, v, q)
             val du = bilinear(u + .001f, v, q)
             val dv = bilinear(u, v + .001f, q)
@@ -170,10 +257,8 @@ class FrameDetector {
             val by = (dv.y - p.y) / .001f
             val determinant = ax * by - ay * bx
             if (abs(determinant) < .0001f) return null
-            val stepU = (ex * by - ey * bx) / determinant
-            val stepV = (ey * ax - ex * ay) / determinant
-            u = (u + stepU).coerceIn(-.1f, 1.1f)
-            v = (v + stepV).coerceIn(-.1f, 1.1f)
+            u = (u + (ex * by - ey * bx) / determinant).coerceIn(-.1f, 1.1f)
+            v = (v + (ey * ax - ex * bx) / determinant).coerceIn(-.1f, 1.1f)
         }
         return if (u in 0f..1f && v in 0f..1f) PointF(u, v) else null
     }
@@ -184,32 +269,30 @@ class FrameDetector {
         return PointF(top.x + (bottom.x - top.x) * v, top.y + (bottom.y - top.y) * v)
     }
 
+    private fun insideQuad(p: PointF, q: PoolVisionAndTrajectoryEngine.Quad): Boolean {
+        val n = screenToNormalizedTable(p, q) ?: return false
+        return n.x in .01f.. .99f && n.y in .01f.. .99f
+    }
+
     private fun isFelt(color: Int): Boolean {
         val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
-        return (g > r * 1.10f && g > b * .88f && g > 42) ||
-            (b > r * 1.10f && b > g * .88f && b > 45)
+        val maxC = max(r, max(g, b)); val minC = min(r, min(g, b))
+        return g > 38 && ((g > r * 1.08f && g > b * .82f) || (b > r * 1.10f && b > g * .82f)) &&
+            maxC - minC > 16
     }
-
     private fun isBallPixel(color: Int): Boolean {
         val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
-        val high = max(r, max(g, b))
-        val low = min(r, min(g, b))
-        return high > 150 && (low > 175 || high - low > 42)
+        val high = max(r, max(g, b)); val low = min(r, min(g, b))
+        return high > 142 && (low > 164 || high - low > 38)
     }
-
     private fun isWhite(color: Int): Boolean {
         val r = Color.red(color); val g = Color.green(color); val b = Color.blue(color)
-        return r > 190 && g > 190 && b > 190 && saturation(color) < .22f
+        return r > 178 && g > 178 && b > 178 && saturation(color) < .25f
     }
-
     private fun saturation(color: Int): Float {
-        val r = Color.red(color) / 255f
-        val g = Color.green(color) / 255f
-        val b = Color.blue(color) / 255f
-        val high = max(r, max(g, b))
-        val low = min(r, min(g, b))
-        return if (high <= 0f) 0f else (high - low) / high
+        val r = Color.red(color) / 255f; val g = Color.green(color) / 255f; val b = Color.blue(color) / 255f
+        val hi = max(r, max(g, b)); val lo = min(r, min(g, b))
+        return if (hi <= 0f) 0f else (hi - lo) / hi
     }
-
-    private fun hypot(x: Float, y: Float): Float = sqrt(x * x + y * y)
+    private fun distance(a: PointF, b: PointF): Float = sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y))
 }
