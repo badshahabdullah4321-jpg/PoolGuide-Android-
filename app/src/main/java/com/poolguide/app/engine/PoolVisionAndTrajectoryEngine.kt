@@ -5,6 +5,7 @@ import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.min
+import kotlin.math.max
 
 class PoolVisionAndTrajectoryEngine {
     data class Quad(val tl: PointF, val tr: PointF, val br: PointF, val bl: PointF)
@@ -33,8 +34,12 @@ class PoolVisionAndTrajectoryEngine {
         val previous = smoothed
         val next = if (previous == null) candidate else blend(previous, candidate, .24f)
         val prior = stableQuad
+        val tableScale = if (prior == null) 1f else hypot(
+            prior.tr.x - prior.tl.x, prior.tr.y - prior.tl.y
+        ).coerceAtLeast(1f)
+        val tolerancePx = max(2f, tableScale * .012f)
         val close = prior != null && corners(prior).zip(corners(next)).all { (a, b) ->
-            abs(a.x - b.x) < 0.025f && abs(a.y - b.y) < 0.025f
+            hypot(a.x - b.x, a.y - b.y) <= tolerancePx
         }
         stableCount = if (close) stableCount + 1 else 1
         stableQuad = next
