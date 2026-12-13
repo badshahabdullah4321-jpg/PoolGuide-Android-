@@ -5,9 +5,13 @@ import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.min
 import kotlin.math.max
+import kotlin.math.min
 
+/**
+ * Stable table-space geometry. All trajectory calculations use the inner-rail
+ * rectangle in normalized coordinates; screen mapping happens only at the edge.
+ */
 class PoolVisionAndTrajectoryEngine {
     data class Quad(val tl: PointF, val tr: PointF, val br: PointF, val bl: PointF)
 
@@ -22,141 +26,158 @@ class PoolVisionAndTrajectoryEngine {
         PointF(.02f, .97f), PointF(.50f, .98f), PointF(.98f, .97f)
     )
 
-    /**
-     * Exponential transform smoothing with a 550ms last-good grace period.
-     * Invalid or briefly missing frames never reset an already confirmed table.
-     */
+    /** Reject implausible jumps; smooth valid corners and retain the last good transform briefly. */
     fun updateCorners(candidate: Quad?, nowMs: Long = SystemClock.elapsedRealtime()): Quad? {
-        if (candidate == null) {
-            return if (stableQuad != null && nowMs - lastGoodAtMs <= holdWindowMs) stableQuad else {
-                if (nowMs - lastGoodAtMs > holdWindowMs) {
-                    stableQuad = null; smoothed = null; stableCount = 0
-                }
-                null
-            }
+        if (candidate == null || !isPlausible(candidate)) {
+            return heldQuad(nowMs)
         }
         val prior = smoothed
-        val next = if (prior == null) candidate else blend(prior, candidate, .18f)
-        val tableScale = hypot(next.tr.x - next.tl.x, next.tr.y - next.tl.y).coerceAtLeast(1f)
-        val tolerancePx = max(3f, tableScale * .035f)
-        val close = prior != null && corners(prior).zip(corners(candidate)).all { (a, b) ->
-            hypot(a.x - b.x, a.y - b.y) <= tolerancePx
+        if (prior == null) {
+            smoothed = candidate
+            stableCount = 1
+            lastGoodAtMs = nowMs
+            return null
         }
-        stableCount = when {
-            prior == null -> 1
-            close -> stableCount + 1
-            else -> 1
+        val oldWidth = (distance(prior.tl, prior.tr) + distance(prior.bl, prior.br)) * .5f
+        val newWidth = (distance(candidate.tl, candidate.tr) + distance(candidate.bl, candidate.br)) * .5f
+        val maxCornerJump = max(24f, oldWidth * .10f)
+        val cornerJumps = corners(prior).zip(corners(candidate)).map { (a, b) -> distance(a, b) }
+        // A single bad felt mask must not drag the locked table transform.
+        if (newWidth / oldWidth.coerceAtLeast(1f) !in .82f..1.18f ||
+            cornerJumps.any { it > maxCornerJump }) {
+            return heldQuad(nowMs)
         }
-        smoothed = next
+        val meanJump = cornerJumps.average().toFloat()
+        val alpha = when {
+            meanJump < 2f -> .12f
+            meanJump < oldWidth * .012f -> .18f
+            else -> .10f
+        }
+        smoothed = blend(prior, candidate, alpha)
+        stableCount++
         lastGoodAtMs = nowMs
-        if (stableCount >= 3 || stableQuad != null) stableQuad = next
-        return if (stableCount >= 3 || stableQuad != null) stableQuad else null
+        if (stableCount >= 3) stableQuad = smoothed
+        return stableQuad
+    }
+
+    private fun heldQuad(nowMs: Long): Quad? {
+        if (stableQuad != null && nowMs - lastGoodAtMs <= holdWindowMs) return stableQuad
+        if (nowMs - lastGoodAtMs > holdWindowMs) {
+            stableQuad = null
+            smoothed = null
+            stableCount = 0
+        }
+        return null
     }
 
     private fun isPlausible(q: Quad): Boolean {
-        val w = (hypot(q.tr.x - q.tl.x, q.tr.y - q.tl.y) + hypot(q.br.x - q.bl.x, q.br.y - q.bl.y)) * .5f
-        val h = (hypot(q.bl.x - q.tl.x, q.bl.y - q.tl.y) + hypot(q.br.x - q.tr.x, q.br.y - q.tr.y)) * .5f
+        val w = (distance(q.tl, q.tr) + distance(q.bl, q.br)) * .5f
+        val h = (distance(q.bl, q.tl) + distance(q.br, q.tr)) * .5f
+        if (w < 100f || h < 45f) return false
         val ratio = w / h.coerceAtLeast(1f)
-        val area = abs((q.tl.x * q.tr.y + q.tr.x * q.br.y + q.br.x * q.bl.y + q.bl.x * q.tl.y) -
-            (q.tl.y * q.tr.x + q.tr.y * q.br.x + q.br.y * q.bl.x + q.bl.y * q.tl.x)) * .5f
-        return ratio in 1.25f..2.75f && area > 1000f
+        val area = abs((q.tl.x*q.tr.y + q.tr.x*q.br.y + q.br.x*q.bl.y + q.bl.x*q.tl.y) -
+            (q.tl.y*q.tr.x + q.tr.y*q.br.x + q.br.y*q.bl.x + q.bl.y*q.tl.x)) * .5f
+        if (ratio !in 1.35f..2.70f || area < 5000f) return false
+        // Convex winding and non-crossing edges.
+        val cross = corners(q).indices.map { i ->
+            val a = corners(q)[i]
+            val b = corners(q)[(i+1)%4]
+            val c = corners(q)[(i+2)%4]
+            (b.x-a.x)*(c.y-b.y) - (b.y-a.y)*(c.x-b.x)
+        }
+        return cross.all { it > 0f } || cross.all { it < 0f }
     }
 
     private fun blend(a: Quad, b: Quad, t: Float) = Quad(
-        lerp(a.tl, b.tl, t), lerp(a.tr, b.tr, t), lerp(a.br, b.br, t), lerp(a.bl, b.bl, t)
+        lerp(a.tl,b.tl,t), lerp(a.tr,b.tr,t), lerp(a.br,b.br,t), lerp(a.bl,b.bl,t)
     )
-    private fun lerp(a: PointF, b: PointF, t: Float) = PointF(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-    private fun corners(q: Quad) = listOf(q.tl, q.tr, q.br, q.bl)
+    private fun lerp(a: PointF,b: PointF,t: Float) = PointF(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t)
+    private fun corners(q: Quad) = listOf(q.tl,q.tr,q.br,q.bl)
+    private fun distance(a: PointF,b: PointF) = hypot(a.x-b.x,a.y-b.y)
 
     fun tableToScreen(point: PointF, quad: Quad): PointF {
-        val u = point.x.coerceIn(0f, 1f); val v = point.y.coerceIn(0f, 1f)
-        val top = lerp(quad.tl, quad.tr, u); val bottom = lerp(quad.bl, quad.br, u)
-        return lerp(top, bottom, v)
+        val u = point.x.coerceIn(0f,1f)
+        val v = point.y.coerceIn(0f,1f)
+        return lerp(lerp(quad.tl,quad.tr,u),lerp(quad.bl,quad.br,u),v)
     }
 
+    /** Return up to two true inner-rail contacts, reflecting both velocity axes as required. */
     fun traceRailBounces(start: PointF, direction: PointF, maxBounces: Int = 2): List<PointF> {
-        val points = ArrayList<PointF>()
-        var x = start.x.coerceIn(.02f, .98f); var y = start.y.coerceIn(.03f, .97f)
-        var dx = direction.x; var dy = direction.y
-        repeat(maxBounces.coerceIn(0, 2)) {
-            val tx = if (dx > 1e-6f) (.98f - x) / dx else if (dx < -1e-6f) (.02f - x) / dx else Float.POSITIVE_INFINITY
-            val ty = if (dy > 1e-6f) (.97f - y) / dy else if (dy < -1e-6f) (.03f - y) / dy else Float.POSITIVE_INFINITY
-            val t = min(if (tx > 1e-6f) tx else Float.POSITIVE_INFINITY, if (ty > 1e-6f) ty else Float.POSITIVE_INFINITY)
-            if (!t.isFinite() || t <= 0f) return points
-            x = (x + dx * t).coerceIn(.02f, .98f); y = (y + dy * t).coerceIn(.03f, .97f)
-            points.add(PointF(x, y))
-            if (abs(tx - ty) < 1e-5f) { dx = -dx; dy = -dy } else if (tx < ty) dx = -dx else dy = -dy
+        val out = ArrayList<PointF>()
+        var x = start.x.coerceIn(.02f,.98f)
+        var y = start.y.coerceIn(.03f,.97f)
+        var dx = direction.x
+        var dy = direction.y
+        repeat(maxBounces.coerceIn(0,2)) {
+            val tx = if (dx > 1e-6f) (.98f-x)/dx else if (dx < -1e-6f) (.02f-x)/dx else Float.POSITIVE_INFINITY
+            val ty = if (dy > 1e-6f) (.97f-y)/dy else if (dy < -1e-6f) (.03f-y)/dy else Float.POSITIVE_INFINITY
+            val t = min(tx.takeIf { it > 1e-6f } ?: Float.POSITIVE_INFINITY,
+                ty.takeIf { it > 1e-6f } ?: Float.POSITIVE_INFINITY)
+            if (!t.isFinite() || t <= 0f) return out
+            x += dx*t; y += dy*t
+            val hitX = abs(tx-t) < 1e-4f
+            val hitY = abs(ty-t) < 1e-4f
+            x=x.coerceIn(.02f,.98f); y=y.coerceIn(.03f,.97f)
+            out.add(PointF(x,y))
+            if (hitX) dx = -dx
+            if (hitY) dy = -dy
         }
-        return points
+        return out
     }
 
-    /** Unfolded-table mirror solution; preferredBounces constrains rail contacts to 0, 1 or 2. */
+    /**
+     * Unfolded-table method: mirror the destination into adjacent table tiles,
+     * intersect the straight ray with rail grid lines, fold contacts back, and
+     * accept only paths with exactly the requested number of rail contacts.
+     */
     fun reflectPath(start: PointF, end: PointF, maxBounces: Int = 2, preferredBounces: Int = 0): List<PointF> {
-        val lowX = .02f; val highX = .98f; val lowY = .03f; val highY = .97f
-        val source = PointF(start.x.coerceIn(lowX, highX), start.y.coerceIn(lowY, highY))
-        val destination = PointF(end.x.coerceIn(lowX, highX), end.y.coerceIn(lowY, highY))
-        val banks = preferredBounces.coerceIn(0, maxBounces.coerceIn(0, 2))
-        if (banks == 0) return listOf(source, destination)
-
-        var best: List<PointF>? = null
-        var bestLength = Float.POSITIVE_INFINITY
-        fun consider(points: List<PointF>) {
-            if (points.size != banks + 2) return
-            val length = points.zipWithNext().sumOf { (a, b) ->
-                hypot((b.x - a.x).toDouble(), (b.y - a.y).toDouble())
-            }.toFloat()
-            if (length < bestLength) { bestLength = length; best = points }
+        val lx=.02f; val hx=.98f; val ly=.03f; val hy=.97f
+        val sx=((start.x-lx)/(hx-lx)).coerceIn(0f,1f)
+        val sy=((start.y-ly)/(hy-ly)).coerceIn(0f,1f)
+        val ex=((end.x-lx)/(hx-lx)).coerceIn(0f,1f)
+        val ey=((end.y-ly)/(hy-ly)).coerceIn(0f,1f)
+        val banks=preferredBounces.coerceIn(0,maxBounces.coerceIn(0,2))
+        if (banks==0) return listOf(PointF(start.x.coerceIn(lx,hx),start.y.coerceIn(ly,hy)),
+            PointF(end.x.coerceIn(lx,hx),end.y.coerceIn(ly,hy)))
+        var best: List<PointF>?=null
+        var bestLength=Float.POSITIVE_INFINITY
+        for (ix in -2..2) for (iy in -2..2) {
+            val imageX=if (ix%2==0) ex+ix else ix+1f-ex
+            val imageY=if (iy%2==0) ey+iy else iy+1f-ey
+            val dx=imageX-sx; val dy=imageY-sy
+            if (abs(dx)<1e-6f && abs(dy)<1e-6f) continue
+            val crossings=ArrayList<Triple<Float,Boolean,Float>>()
+            val minTileX=min(sx,imageX); val maxTileX=max(sx,imageX)
+            for (k in floor(minTileX).toInt()+1..floor(maxTileX).toInt()) {
+                val t=(k-sx)/dx
+                if(t>1e-5f && t<1f-1e-5f) crossings.add(Triple(t,true,k.toFloat()))
+            }
+            val minTileY=min(sy,imageY); val maxTileY=max(sy,imageY)
+            for (k in floor(minTileY).toInt()+1..floor(maxTileY).toInt()) {
+                val t=(k-sy)/dy
+                if(t>1e-5f && t<1f-1e-5f) crossings.add(Triple(t,false,k.toFloat()))
+            }
+            crossings.sortBy { it.first }
+            if(crossings.size!=banks) continue
+            val pts=ArrayList<PointF>()
+            pts.add(PointF(start.x.coerceIn(lx,hx),start.y.coerceIn(ly,hy)))
+            for ((t,isX,_) in crossings) {
+                val ux=sx+dx*t
+                val uy=sy+dy*t
+                val fx=fold01(ux); val fy=fold01(uy)
+                pts.add(PointF(lx+fx*(hx-lx),ly+fy*(hy-ly)))
+            }
+            pts.add(PointF(end.x.coerceIn(lx,hx),end.y.coerceIn(ly,hy)))
+            val length=pts.zipWithNext().sumOf { (a,b)->distance(a,b).toDouble() }.toFloat()
+            if(length<bestLength){bestLength=length;best=pts}
         }
-        val xRails = listOf(lowX, highX)
-        val yRails = listOf(lowY, highY)
-        if (banks == 1) {
-            for (rail in xRails) {
-                val imageX = 2f * rail - destination.x
-                val dx = imageX - source.x
-                if (abs(dx) < 1e-6f) continue
-                val t = (rail - source.x) / dx
-                if (t <= 1e-5f || t >= 1f - 1e-5f) continue
-                val y = source.y + (destination.y - source.y) * 0f + (destination.y - source.y) * 0f
-                val imageY = destination.y
-                val hitY = foldCoordinate(source.y + (imageY - source.y) * t, lowY, highY)
-                consider(listOf(source, PointF(rail, hitY), destination))
-            }
-            for (rail in yRails) {
-                val imageY = 2f * rail - destination.y
-                val dy = imageY - source.y
-                if (abs(dy) < 1e-6f) continue
-                val t = (rail - source.y) / dy
-                if (t <= 1e-5f || t >= 1f - 1e-5f) continue
-                val hitX = foldCoordinate(source.x + (destination.x - source.x) * 0f + (imageY - source.y) * 0f, lowX, highX)
-                val imageX = destination.x
-                val actualHitX = foldCoordinate(source.x + (imageX - source.x) * t, lowX, highX)
-                consider(listOf(source, PointF(actualHitX, rail), destination))
-            }
-        } else {
-            for (xRail in xRails) for (yRail in yRails) {
-                val image = PointF(2f * xRail - destination.x, 2f * yRail - destination.y)
-                val dx = image.x - source.x; val dy = image.y - source.y
-                if (abs(dx) < 1e-6f || abs(dy) < 1e-6f) continue
-                val tx = (xRail - source.x) / dx
-                val ty = (yRail - source.y) / dy
-                if (tx <= 1e-5f || tx >= 1f - 1e-5f || ty <= 1e-5f || ty >= 1f - 1e-5f) continue
-                if (abs(tx - ty) < 1e-4f) continue
-                val xHit = PointF(xRail, foldCoordinate(source.y + dy * tx, lowY, highY))
-                val yHit = PointF(foldCoordinate(source.x + dx * ty, lowX, highX), yRail)
-                val route = if (tx < ty) listOf(source, xHit, yHit, destination)
-                    else listOf(source, yHit, xHit, destination)
-                consider(route)
-            }
-        }
-        return best ?: listOf(source, destination)
+        return best ?: listOf(PointF(start.x.coerceIn(lx,hx),start.y.coerceIn(ly,hy)),
+            PointF(end.x.coerceIn(lx,hx),end.y.coerceIn(ly,hy)))
     }
 
-    private fun mirroredImage(value: Float, low: Float, high: Float, tile: Int): Float {
-        val span = high - low
-        return if (tile % 2 == 0) low + tile * span + (value - low) else low + tile * span + (high - value)
-    }
-    private fun foldCoordinate(value: Float, low: Float, high: Float): Float {
-        val span = high - low; val tile = floor((value - low) / span).toInt(); val offset = value - (low + tile * span)
-        return if (tile % 2 == 0) low + offset else high - offset
+    private fun fold01(v: Float): Float {
+        val tile=floor(v).toInt()
+        val offset=v-tile
+        return if(tile%2==0) offset else 1f-offset
     }
 }
