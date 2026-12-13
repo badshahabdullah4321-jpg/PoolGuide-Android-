@@ -6,17 +6,21 @@ import android.view.View
 import com.poolguide.app.model.BallKind
 import com.poolguide.app.model.FrameOverlayState
 import com.poolguide.app.model.TableState
+import kotlin.math.hypot
 
 /**
- * Transparent non-touchable overlay that draws:
- * - Honest status pill (never fakes PASS when table is unconfirmed)
- * - 6 pocket anchor rings & playing-surface boundary
- * - Primary cue line, ghost ball impact circle, cue deflection line, and target ball pocket trajectory
+ * Transparent non-touchable overlay.
+ *
+ * Keeps detected corners, homography, and pocket anchors untouched while
+ * expanding the displayed boundary so it aligns closer to the outer rails.
  */
 class AimOverlayView(context: Context) : View(context) {
 
     @Volatile
     private var state = FrameOverlayState()
+
+    // Display-only expansion (~2.4% of bounding diagonal)
+    private val overlayExpansionRatio = 0.024f
 
     private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -60,36 +64,10 @@ class AimOverlayView(context: Context) : View(context) {
         color = Color.argb(185, 15, 23, 42)
     }
 
-    private val overlayExpansionRatio = 0.008f
-
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
         textSize = 34f
         typeface = Typeface.DEFAULT_BOLD
-    }
-
-    private fun expandOverlayCorners(corners: List<PointF>): List<PointF> {
-        if (corners.size != 4) return corners
-
-        val centerX = corners.map { it.x }.average().toFloat()
-        val centerY = corners.map { it.y }.average().toFloat()
-        val minX = corners.minOf { it.x }
-        val maxX = corners.maxOf { it.x }
-        val minY = corners.minOf { it.y }
-        val maxY = corners.maxOf { it.y }
-        val diagonal = kotlin.math.hypot(maxX - minX, maxY - minY)
-        val expansion = diagonal * overlayExpansionRatio
-
-        return corners.map { point ->
-            val dx = point.x - centerX
-            val dy = point.y - centerY
-            val length = kotlin.math.hypot(dx, dy)
-            if (length <= 0.001f) PointF(point.x, point.y)
-            else PointF(
-                point.x + dx / length * expansion,
-                point.y + dy / length * expansion
-            )
-        }
     }
 
     fun updateState(newState: FrameOverlayState) {
@@ -97,20 +75,63 @@ class AimOverlayView(context: Context) : View(context) {
         postInvalidate()
     }
 
+    private fun expandOverlayCorners(corners: List<PointF>): List<PointF> {
+        if (corners.size != 4) return corners
+
+        val centerX = corners.sumOf { it.x.toDouble() }.toFloat() / 4f
+        val centerY = corners.sumOf { it.y.toDouble() }.toFloat() / 4f
+
+        val minX = corners.minOf { it.x }
+        val maxX = corners.maxOf { it.x }
+        val minY = corners.minOf { it.y }
+        val maxY = corners.maxOf { it.y }
+
+        val diagonal = hypot(maxX - minX, maxY - minY)
+        val outwardDistance = diagonal * overlayExpansionRatio
+
+        return corners.map { corner ->
+            val dx = corner.x - centerX
+            val dy = corner.y - centerY
+            val distance = hypot(dx, dy)
+
+            if (distance < 0.001f) {
+                PointF(corner.x, corner.y)
+            } else {
+                val scale = outwardDistance / distance
+                PointF(corner.x + dx * scale, corner.y + dy * scale)
+            }
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+
         val s = state
 
         val badgeText = s.statusText
         val textW = textPaint.measureText(badgeText)
-        canvas.drawRoundRect(28f, 44f, 64f + textW, 104f, 16f, 16f, badgeBgPaint)
-        textPaint.color = if (s.tableState == TableState.CONFIRMED) Color.rgb(74, 222, 128) else Color.rgb(251, 191, 36)
+
+        canvas.drawRoundRect(
+            28f, 44f,
+            64f + textW, 104f,
+            16f, 16f,
+            badgeBgPaint
+        )
+
+        textPaint.color =
+            if (s.tableState == TableState.CONFIRMED) {
+                Color.rgb(74, 222, 128)
+            } else {
+                Color.rgb(251, 191, 36)
+            }
+
         canvas.drawText(badgeText, 46f, 84f, textPaint)
 
         if (s.tableState != TableState.CONFIRMED) return
 
         if (s.tableCorners.size == 4) {
             val displayCorners = expandOverlayCorners(s.tableCorners)
+
             val path = Path().apply {
                 moveTo(displayCorners[0].x, displayCorners[0].y)
                 lineTo(displayCorners[1].x, displayCorners[1].y)
@@ -118,12 +139,18 @@ class AimOverlayView(context: Context) : View(context) {
                 lineTo(displayCorners[3].x, displayCorners[3].y)
                 close()
             }
+
             canvas.drawPath(path, borderPaint)
         }
 
         for (p in s.pockets) {
             if (p.confidence > 0.35f) {
-                canvas.drawCircle(p.screenPos.x, p.screenPos.y, 18f, pocketPaint)
+                canvas.drawCircle(
+                    p.screenPos.x,
+                    p.screenPos.y,
+                    18f,
+                    pocketPaint
+                )
             }
         }
 
@@ -133,24 +160,55 @@ class AimOverlayView(context: Context) : View(context) {
                 BallKind.SOLID -> Color.YELLOW
                 BallKind.STRIPED -> Color.MAGENTA
             }
+
             pocketPaint.color = ringColor
-            canvas.drawCircle(b.screenPos.x, b.screenPos.y, b.screenRadius, pocketPaint)
+
+            canvas.drawCircle(
+                b.screenPos.x,
+                b.screenPos.y,
+                b.screenRadius,
+                pocketPaint
+            )
         }
+
         pocketPaint.color = Color.argb(210, 250, 204, 21)
 
         val g = s.guidance ?: return
-        canvas.drawLine(g.cueStartScreen.x, g.cueStartScreen.y, g.impactPointScreen.x, g.impactPointScreen.y, cueLinePaint)
-        canvas.drawCircle(g.impactPointScreen.x, g.impactPointScreen.y, 16f, cueLinePaint)
+
+        canvas.drawLine(
+            g.cueStartScreen.x,
+            g.cueStartScreen.y,
+            g.impactPointScreen.x,
+            g.impactPointScreen.y,
+            cueLinePaint
+        )
+
+        canvas.drawCircle(
+            g.impactPointScreen.x,
+            g.impactPointScreen.y,
+            16f,
+            cueLinePaint
+        )
 
         g.cueDeflectEndScreen?.let { endPt ->
-            canvas.drawLine(g.impactPointScreen.x, g.impactPointScreen.y, endPt.x, endPt.y, deflectPaint)
+            canvas.drawLine(
+                g.impactPointScreen.x,
+                g.impactPointScreen.y,
+                endPt.x,
+                endPt.y,
+                deflectPaint
+            )
         }
 
         if (g.targetTrajectoryScreen.size >= 2) {
-            val paint = if (g.pocketLikely) targetPotPaint else targetMissPaint
+            val paint =
+                if (g.pocketLikely) targetPotPaint
+                else targetMissPaint
+
             for (i in 0 until g.targetTrajectoryScreen.size - 1) {
                 val a = g.targetTrajectoryScreen[i]
                 val b = g.targetTrajectoryScreen[i + 1]
+
                 canvas.drawLine(a.x, a.y, b.x, b.y, paint)
             }
         }
