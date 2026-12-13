@@ -143,10 +143,86 @@ class FrameDetector {
         // If a white component was merged with a cue/UI line, preserve a nearby prior
         // cue candidate rather than switching identity to a striped ball.
         val cueProposals = proposals.filter { it.kind == BallKind.CUE && it.confidence >= .30f }
-        val lockedCue = chooseCue(cueProposals, expectedRadius, nowMs)
+        val fallbackCue = findCueFallback(bitmap, quad, expectedRadius, stride, nowMs)
+        val lockedCue = chooseCue(cueProposals + listOfNotNull(fallbackCue), expectedRadius, nowMs)
         val nonCue = proposals.filter { it.kind != BallKind.CUE }
         val current = (nonCue + listOfNotNull(lockedCue)).sortedByDescending { it.confidence }.take(16)
         return smoothAndHold(quad, current, nowMs)
+    }
+
+    /**
+     * Second-pass cue-ball lock: scans only plausible table pixels and scores a
+     * bright circular core plus a closed outer boundary. This recovers a clipped
+     * white ball when its connected component was joined to the cue shaft/UI.
+     */
+    private fun findCueFallback(
+        bitmap: Bitmap,
+        quad: PoolVisionAndTrajectoryEngine.Quad,
+        radius: Float,
+        stride: Int,
+        nowMs: Long
+    ): DetectedBall? {
+        val minX = listOf(quad.tl.x, quad.bl.x).minOrNull()!!.toInt().coerceAtLeast(0)
+        val maxX = listOf(quad.tr.x, quad.br.x).maxOrNull()!!.toInt().coerceAtMost(bitmap.width - 1)
+        val minY = listOf(quad.tl.y, quad.tr.y).minOrNull()!!.toInt().coerceAtLeast(0)
+        val maxY = listOf(quad.bl.y, quad.br.y).maxOrNull()!!.toInt().coerceAtMost(bitmap.height - 1)
+        val step = max(stride * 3, (radius * .62f).toInt()).coerceAtLeast(5)
+        val coreOffsets = ArrayList<Pair<Float, Float>>()
+        val innerOffsets = ArrayList<Pair<Float, Float>>()
+        val outerOffsets = ArrayList<Pair<Float, Float>>()
+        for (i in 0 until 8) {
+            val a = 2.0 * Math.PI * i / 8.0
+            coreOffsets.add(kotlin.math.cos(a).toFloat() * radius * .32f to kotlin.math.sin(a).toFloat() * radius * .32f)
+        }
+        for (i in 0 until 12) {
+            val a = 2.0 * Math.PI * i / 12.0
+            innerOffsets.add(kotlin.math.cos(a).toFloat() * radius * .76f to kotlin.math.sin(a).toFloat() * radius * .76f)
+            outerOffsets.add(kotlin.math.cos(a).toFloat() * radius * 1.22f to kotlin.math.sin(a).toFloat() * radius * 1.22f)
+        }
+        var best: DetectedBall? = null
+        var bestScore = .60f
+        var y = minY + radius.toInt()
+        while (y <= maxY - radius.toInt()) {
+            var x = minX + radius.toInt()
+            while (x <= maxX - radius.toInt()) {
+                if (isWhite(bitmap.getPixel(x, y))) {
+                    var coreWhite = 0
+                    var innerWhite = 0
+                    var outerBoundary = 0
+                    for ((ox, oy) in coreOffsets) {
+                        val sx = (x + ox).toInt().coerceIn(0, bitmap.width - 1)
+                        val sy = (y + oy).toInt().coerceIn(0, bitmap.height - 1)
+                        if (isWhite(bitmap.getPixel(sx, sy))) coreWhite++
+                    }
+                    if (coreWhite >= 5) {
+                        for ((ox, oy) in innerOffsets) {
+                            val sx = (x + ox).toInt().coerceIn(0, bitmap.width - 1)
+                            val sy = (y + oy).toInt().coerceIn(0, bitmap.height - 1)
+                            if (isWhite(bitmap.getPixel(sx, sy))) innerWhite++
+                        }
+                        for ((ox, oy) in outerOffsets) {
+                            val sx = (x + ox).toInt().coerceIn(0, bitmap.width - 1)
+                            val sy = (y + oy).toInt().coerceIn(0, bitmap.height - 1)
+                            if (!isWhite(bitmap.getPixel(sx, sy))) outerBoundary++
+                        }
+                        val score = .42f * (coreWhite / 8f) + .36f * (innerWhite / 12f) + .22f * (outerBoundary / 12f)
+                        val prior = previousCue
+                        val priorBoost = if (prior != null && nowMs - previousCueAtMs <= 600L) {
+                            val d = distance(prior.center, PointF(x.toFloat(), y.toFloat()))
+                            if (d <= radius * 3f) .12f * (1f - d / (radius * 3f)) else 0f
+                        } else 0f
+                        val adjusted = score + priorBoost
+                        if (adjusted > bestScore && insideQuad(PointF(x.toFloat(), y.toFloat()), quad)) {
+                            bestScore = adjusted
+                            best = DetectedBall(PointF(x.toFloat(), y.toFloat()), radius, BallKind.CUE, adjusted.coerceAtMost(.96f))
+                        }
+                    }
+                }
+                x += step
+            }
+            y += step
+        }
+        return best
     }
 
     private fun chooseCue(candidates: List<DetectedBall>, radius: Float, nowMs: Long): DetectedBall? {
