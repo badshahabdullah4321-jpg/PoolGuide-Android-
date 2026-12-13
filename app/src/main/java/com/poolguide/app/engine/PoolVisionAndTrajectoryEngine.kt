@@ -80,7 +80,7 @@ class PoolVisionAndTrajectoryEngine {
         if (ratio !in 1.20f..3.00f) return false
         val twiceArea = abs(
             q.tl.x*q.tr.y + q.tr.x*q.br.y + q.br.x*q.bl.y + q.bl.x*q.tl.y -
-            q.tl.y*q.tr.x - q.tr.y*q.br.x - q.br.y*q.tl.x - q.bl.y*q.tl.x
+            q.tl.y*q.tr.x - q.tr.y*q.br.x - q.br.y*q.bl.x - q.bl.y*q.tl.x
         )
         return twiceArea >= 10_000f
     }
